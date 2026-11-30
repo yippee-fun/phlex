@@ -181,7 +181,7 @@ static inline long special_index(const char *p, long n, int dasherize) {
 #define SPECIAL_MASK(at) _mm_movemask_epi8(_mm_or_si128( \
 			_mm_or_si128(_mm_cmpeq_epi8(_mm_loadu_si128((const __m128i *)(at)), quotes), _mm_cmpeq_epi8(_mm_loadu_si128((const __m128i *)(at)), underscores)), \
 			_mm_cmpeq_epi8(_mm_or_si128(_mm_loadu_si128((const __m128i *)(at)), twos), angles)))
-		for (; i + 16 <= n; i += 16) {
+		for (; n - i >= 16; i += 16) {
 			unsigned mask = (unsigned)SPECIAL_MASK(p + i);
 			if (mask) return i + __builtin_ctz(mask);
 		}
@@ -193,7 +193,7 @@ static inline long special_index(const char *p, long n, int dasherize) {
 #elif defined(PHLEX_NEON)
 		const uint8x16_t quotes = vdupq_n_u8('"'), twos = vdupq_n_u8(2), angles = vdupq_n_u8('>'), underscores = vdupq_n_u8(underscore);
 #define SPECIAL_MASK(at) neon_mask(vld1q_u8((const uint8_t *)(at)), quotes, twos, angles, underscores)
-		for (; i + 16 <= n; i += 16) {
+		for (; n - i >= 16; i += 16) {
 			uint64_t mask = SPECIAL_MASK(p + i);
 			if (mask) return i + (__builtin_ctzll(mask) >> 2);
 		}
@@ -203,10 +203,10 @@ static inline long special_index(const char *p, long n, int dasherize) {
 		return mask ? n - 16 + (__builtin_ctzll(mask) >> 2) : n;
 #else
 		uint64_t underscores = 0x0101010101010101ULL * underscore;
-		for (; i + 8 <= n; i += 8) {
+		for (; n - i >= 8; i += 8) {
 			if (swar_special_64(p + i, underscores)) break;
 		}
-		if (i + 8 > n) {
+		if (n - i < 8) {
 			if (i == n || !swar_special_64(p + n - 8, underscores)) return n;
 			i = n - 8;
 		}
@@ -232,7 +232,7 @@ static long escaped_growth(const char *p, long n) {
 
 #if defined(PHLEX_SSE2)
 	const __m128i quote = _mm_set1_epi8('"'), twos = _mm_set1_epi8(2), angle = _mm_set1_epi8('>');
-	for (; i + 16 <= n; i += 16) {
+	for (; n - i >= 16; i += 16) {
 		__m128i chunk = _mm_loadu_si128((const __m128i *)(p + i));
 		quotes += __builtin_popcount((unsigned)_mm_movemask_epi8(_mm_cmpeq_epi8(chunk, quote)));
 		angles += __builtin_popcount((unsigned)_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_or_si128(chunk, twos), angle)));
@@ -482,7 +482,8 @@ static int check_name(VALUE k, const char *p, long n, int dasherize, char *name,
 	return 1;
 }
 
-#define NAME_CACHE_SIZE 1024
+#define NAME_CACHE_BITS 10
+#define NAME_CACHE_SIZE (1 << NAME_CACHE_BITS)
 #define NAME_CACHE_PROBES 4
 #define CACHED_NAME_CAPACITY 64
 
@@ -500,7 +501,8 @@ static cached_name_t *name_cache[NAME_CACHE_SIZE];
 
 // The cached name for a static Symbol, or NULL if it can't be cached.
 static const cached_name_t *cached_name(VALUE k) {
-	size_t hash = (size_t)(k >> RUBY_SPECIAL_SHIFT);
+	// A Symbol's low bits are its kind of name, the same for most keys, so the index comes from the product's high bits.
+	size_t hash = (size_t)(((uint64_t)k * 0x9E3779B97F4A7C15ULL) >> (64 - NAME_CACHE_BITS));
 	size_t index = 0;
 	cached_name_t *entry = NULL;
 
