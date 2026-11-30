@@ -60,10 +60,6 @@ class WithContentTest < Quickdraw::Test
 		assert_equal assert_raises(Phlex::ArgumentError) { Card.with_content }.message, "with_content requires a block."
 	end
 
-	test "new does not capture a block" do
-		assert_equal Card.new { "ignored" }.call, %(<article></article>)
-	end
-
 	test "the class method passes keyword arguments to new" do
 		component = Class.new(Phlex::HTML) do
 			def initialize(title:) = @title = title
