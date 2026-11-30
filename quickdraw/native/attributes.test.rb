@@ -51,6 +51,12 @@ class NativeAttributesTest < Quickdraw::Test
 		:ID,
 		:Id,
 		:i_d,
+		:http,
+		:equiv,
+		:HTTP_EQUIV,
+		:"x y",
+		:"a=b",
+		:"xlink:href",
 		"id",
 		"ID",
 		"style",
@@ -158,7 +164,8 @@ class NativeAttributesTest < Quickdraw::Test
 
 	def self.outcome
 		result = yield
-		[:returned, result.b, result.encoding, result.frozen?]
+		# The extension sets the coderange it knows, so a wrong one would show up in ascii_only?.
+		[:returned, result.b, result.encoding, result.frozen?, result.ascii_only?, result.valid_encoding?]
 	rescue Exception => e
 		# Messages can include an object's address, which changes when the GC compacts.
 		[:raised, e.class, e.message.b.gsub(/0x\h+/, "0x")]
@@ -209,6 +216,150 @@ class NativeAttributesTest < Quickdraw::Test
 			assert native
 			assert_equal serialized, Attributes.instance_method(:generate_attributes).bind_call(Attributes, attributes)
 			assert_equal dropped, ""
+		ensure
+			Warning[:experimental] = experimental
+		end
+	end
+
+	# Values are scanned 16, 8 or 4 bytes at a time, with overlapping reads at the end.
+	test "matches the Ruby implementation with escapes at every position" do
+		mismatches = []
+
+		(0..40).each do |length|
+			mismatches << NativeAttributesTest.compare_fetch({ title: "a" * length, data: { x: :"#{'b' * length}" } })
+
+			length.times do |position|
+				['"', "<", ">", "_", "é"].each do |char|
+					value = ("a" * length).tap { |v| v[position] = char }
+					mismatches << NativeAttributesTest.compare_fetch({ title: value, data: { x: value.to_sym } })
+					mismatches << NativeAttributesTest.compare(:attribute, :title, "title", value)
+					mismatches << NativeAttributesTest.compare(:attribute, :title, "title", value.to_sym)
+				end
+			end
+		end
+
+		mismatches.compact!
+		assert_equal mismatches.first(3), []
+	end
+
+	# More static Symbols than the extension caches names for, so some go uncached.
+	NAMED_SYMBOLS = eval("%i[#{Array.new(3_000) { |i| "x#{i}_y onx#{i} ID#{i}:href#{i} srcdoc#{'_' * (i % 3)}" }.join(' ')}]")
+
+	test "matches the Ruby implementation on many Symbol names" do
+		mismatches = []
+
+		2.times do
+			NAMED_SYMBOLS.each_slice(5) do |keys|
+				mismatches << NativeAttributesTest.compare_fetch(keys.to_h { |k| [k, "v"] })
+				mismatches << NativeAttributesTest.compare_fetch({ data: keys.to_h { |k| [k, true] } })
+				mismatches << NativeAttributesTest.compare_fetch({ http: { keys.first => "x" }, aria: { _: keys.last } })
+			end
+		end
+
+		mismatches.compact!
+		assert_equal mismatches.first(3), []
+	end
+
+	test "matches the Ruby implementation on nested names that join into unsafe ones" do
+		mismatches = [
+			{ http: { equiv: "refresh" } },
+			{ HTTP: { Equiv: "refresh" } },
+			{ http_: { equiv: "refresh" } },
+			{ "http" => { equiv: "refresh" } },
+			{ http: { "equiv" => "refresh" } },
+			{ ht: { tp: { equiv: "refresh" } } },
+			{ http: { equiv: { _: "refresh" } } },
+			{ http: { equiv: Phlex::SGML::SafeValue.new("refresh") } },
+			{ x: { http: { equiv: "refresh" } } },
+			{ data: { srcdoc: "x", sandbox: "y" } },
+			{ srcdoc: { _: "x" } },
+			{ a: { "x:href": "javascript:alert(1)" } },
+			{ a: { "x y": "z" } },
+		].map { |attributes| NativeAttributesTest.compare_fetch(attributes) }
+
+		assert_equal mismatches.compact, []
+	end
+
+	G = Quickdraw::Generators
+
+	# Dynamic Symbols skip the name cache, so these come from a literal. There are more
+	# than the cache holds, with names either side of each buffer's size.
+	name_words = %w[on click href src xlink srcdoc sandbox http equiv id data aria style class title values to x]
+	static_names = name_words.product(["", *name_words]).map { |a, b| b.empty? ? a : "#{a}_#{b}" }
+	static_names.push("onclick", "Id", "ID", "HTTP", "Equiv", "xlink:href", "x y", "a=b", "é", "", "_x")
+	static_names.concat([15, 16, 17, 63, 64, 65, 255, 256, 257, 765, 766, 767].map { |length| "n" * length })
+	STATIC_KEYS = eval("[#{static_names.map { |name| ":#{name.dump}" }.join(', ')}]")
+
+	# Every length the scanner reads differently: 4, 8 and 16 bytes at a time, with an overlapping tail.
+	SCANNED_TEXT = G.integer(0..70).flat_map { |length| G.string(%w[a b " < > _ & : j é], length:) }
+
+	GENERATED_SCALAR = G.one_of(
+		SCANNED_TEXT,
+		SCANNED_TEXT.map(&:to_sym),
+		SCANNED_TEXT.map { |text| Phlex::SGML::SafeValue.new(text) },
+		SCANNED_TEXT.map(&:b),
+		AttributeGenerators::SCALAR,
+		AttributeGenerators::ENCODED_TEXT,
+	)
+
+	GENERATED_KEY = G.one_of(G.one_of(*STATIC_KEYS), AttributeGenerators::KEY)
+	GENERATED_TOKENS = G.array(G.one_of(GENERATED_SCALAR, G.array(GENERATED_SCALAR, length: 0..3)), length: 0..4)
+
+	GENERATED_NESTED = G.hash_of(
+		GENERATED_KEY,
+		G.one_of(
+			GENERATED_SCALAR,
+			GENERATED_TOKENS,
+			G.hash_of(GENERATED_KEY, G.one_of(GENERATED_SCALAR, G.hash_of(GENERATED_KEY, GENERATED_SCALAR, length: 0..2)), length: 0..3),
+		),
+		length: 0..4,
+	)
+
+	# Past the depth the extension follows.
+	GENERATED_DEEP = G.tuple(G.integer(0..40), G.boolean).map do |depth, tokens|
+		depth.times.reduce("v") { |inner, _| tokens ? [inner] : { a: inner } }
+	end
+
+	GENERATED_VALUE = G.one_of(GENERATED_SCALAR, GENERATED_TOKENS, GENERATED_NESTED, GENERATED_DEEP)
+	GENERATED_ATTRIBUTES = G.hash_of(GENERATED_KEY, GENERATED_VALUE, length: 0..6)
+
+	# What the extension may write without Ruby: names without unsafe characters, and
+	# values without a quote or an angle bracket.
+	SERIALIZED = %r(\A(?: [^\s"'<>=/&\0]+(?:="[^"<>]*")?)*\z)
+
+	fuzz "serialises generated attributes as the Ruby implementation does", GENERATED_ATTRIBUTES do |attributes|
+		assert_equal NativeAttributesTest.compare_fetch(attributes), nil
+	end
+
+	fuzz "serialises a generated attribute as the Ruby implementation does", GENERATED_KEY, GENERATED_VALUE do |k, v|
+		name = Attributes.attribute_name(k)
+
+		assert_equal NativeAttributesTest.compare(:attribute, k, name, v), nil
+		assert_equal NativeAttributesTest.compare(:reference_attribute, k, name, v), nil
+	end
+
+	fuzz "only serialises safe names and escaped values without Ruby", GENERATED_ATTRIBUTES do |attributes|
+		output = Phlex.__attribute_cache__.fetch(attributes) { nil }
+
+		assert_match output, SERIALIZED if output
+	end
+
+	if defined?(::Ractor)
+		test "names Symbols the same in Ractors running at once" do
+			batches = NAMED_SYMBOLS.grep(/\Ax/).reverse.each_slice(4).map { |keys| Ractor.make_shareable(keys.to_h { |k| [k, "v"] }) }
+			expected = batches.map { |attributes| Attributes.instance_method(:generate_attributes).bind_call(Attributes, attributes) }
+
+			experimental = Warning[:experimental]
+			Warning[:experimental] = false
+			ractors = Array.new(4) do
+				Ractor.new(Ractor.make_shareable(batches)) do |batches|
+					batches.map { |attributes| Phlex.__attribute_cache__.fetch(attributes) { nil } }
+				end
+			end
+
+			ractors.each do |ractor|
+				assert_equal(ractor.respond_to?(:value) ? ractor.value : ractor.take, expected)
+			end
 		ensure
 			Warning[:experimental] = experimental
 		end
