@@ -21,6 +21,11 @@ class Phlex::SGML
 				super
 			end
 		end
+
+		# Build a component that keeps its content block, e.g. `render Card.with_content(title:) { "Hi" }`. Arguments are delegated to {.new}.
+		def with_content(*, **, &)
+			new(*, **).with_content(&)
+		end
 	end
 
 	def view_template
@@ -29,6 +34,14 @@ class Phlex::SGML
 		else
 			plain "Phlex Warning: Your `#{self.class.name}` class doesn't define a `view_template` method. If you are upgrading to Phlex 2.x make sure to rename your `template` method to `view_template`. See: https://beta.phlex.fun/guides/v2-upgrade.html"
 		end
+	end
+
+	# Store a content block to render with, so the component can be rendered later without one, e.g. `render Card.new.with_content { "Hi" }`. A block passed to `render` or {#call} takes precedence.
+	def with_content(&block)
+		raise Phlex::ArgumentError.new("with_content requires a block.") unless block
+
+		@_content_block = block
+		self
 	end
 
 	def to_proc
