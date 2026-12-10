@@ -80,17 +80,101 @@ module Phlex
 	def self.__map_exception__(exception)
 		return exception unless (locations = exception.backtrace_locations)
 
-		exception.set_backtrace(
-			locations.map do |loc|
-				if (generation = @compiled_source_maps[loc.path]) && (line = generation.lines[loc.lineno])
-					"#{generation.path}:#{line}:in '#{loc.label}'"
-				else
-					loc.to_s
+		if BACKTRACE_ACCEPTS_LOCATIONS && __main_ractor__?
+			exception.set_backtrace(
+				locations.map do |loc|
+					if (generation = @compiled_source_maps[loc.path]) && (line = generation.lines[loc.lineno])
+						(__compiled_frame__(loc) && __location__(generation.path, line, loc.label)) || loc
+					else
+						loc
+					end
 				end
-			end
-		)
+			)
+		else
+			exception.set_backtrace(
+				locations.map do |loc|
+					if (generation = @compiled_source_maps[loc.path]) && (line = generation.lines[loc.lineno])
+						"#{generation.path}:#{line}:in '#{loc.label}'"
+					else
+						loc.to_s
+					end
+				end
+			)
+		end
 
 		exception
+	end
+
+	# Ruby 3.4 lets set_backtrace take locations, which then become the
+	# exception's backtrace_locations too.
+	BACKTRACE_ACCEPTS_LOCATIONS = begin
+		Exception.new.set_backtrace(caller_locations(0, 1))
+		true
+	rescue TypeError
+		false
+	end
+
+	LOCATIONS = {}
+	LOCATIONS_MUTEX = Mutex.new
+
+	# A real Thread::Backtrace::Location can't be built directly, so one is
+	# made by evaluating code at the original path and line that reports its
+	# own location, nested the way the label says: in blocks, a rescue or an
+	# ensure, inside a method of the same name. The class part of a label
+	# isn't reproduced, since that would mean defining a method on the
+	# component. Methods implemented in C can't be reproduced at all, so
+	# those frames keep their compiled location.
+	def self.__location__(path, line, label)
+		key = [path, line, label].freeze
+		LOCATIONS[key] || LOCATIONS_MUTEX.synchronize do
+			LOCATIONS[key] ||= __synthesize_location__(path, line, label)
+		end
+	end
+
+	# Whether the frame is in one of the generation's compiled methods, rather
+	# than a method implemented in C it called, such as Array#each, which
+	# takes the location of its caller.
+	def self.__compiled_frame__(loc)
+		owners = Phlex::Compiler::GENERATION_COMPONENTS[loc.path] or return false
+		name = loc.base_label.to_sym
+		owners.keys.any? do |component|
+			Phlex::UNBOUND_INSTANCE_METHOD_METHOD.bind_call(component, name).source_location&.first == loc.path
+		rescue ::NameError
+			false
+		end
+	end
+
+	def self.__synthesize_location__(path, line, label)
+		wrappers = []
+		rest = label
+
+		loop do
+			case rest
+			when /\Ablock in (.+)\z/m then wrappers << :block; rest = $1
+			when /\Ablock \((\d+) levels\) in (.+)\z/m then $1.to_i.times { wrappers << :block }; rest = $2
+			when /\Arescue in (.+)\z/m then wrappers << :rescue; rest = $1
+			when /\Aensure in (.+)\z/m then wrappers << :ensure; rest = $1
+			else break
+			end
+		end
+
+		owner, name = rest.include?("#") ? rest.split("#", 2) : [nil, rest]
+		return unless name.match?(/\A[a-z_][a-zA-Z0-9_]*[?!=]?\z/)
+
+		body = "::Kernel.caller_locations(0, 1).first"
+		wrappers.each do |wrapper|
+			body = case wrapper
+			when :block then "::Kernel.proc { #{body} }.call"
+			when :rescue then "begin; ::Kernel.raise ''; rescue; #{body}; end"
+			when :ensure then "__l = nil; begin; ensure; __l = #{body}; end; __l"
+			end
+		end
+
+		locator = Module.new
+		locator.module_eval("def #{name}(*); #{body}; end", path, line)
+		Object.new.extend(locator).__send__(name)
+	rescue ::SyntaxError, ::StandardError
+		nil
 	end
 
 	ATTRIBUTE_CACHE_EXPANSION_MUTEX = Mutex.new
