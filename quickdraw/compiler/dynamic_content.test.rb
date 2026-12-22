@@ -308,6 +308,45 @@ class DynamicContentCompilerTest < Quickdraw::Test
 		refute source.include?("__yield_content__")
 	end
 
+	test "a conditional attribute is evaluated once before the tag opens" do
+		source = compile_equivalent(<<~RUBY, %(<i>checked</i><div class="on">x</div>))
+			def view_template
+				div(class: check ? "on" : "off") { "x" }
+			end
+
+			def check
+				i { "checked" }
+				true
+			end
+		RUBY
+
+		assert source.include?('<div class="on">x</div>')
+		assert source.include?('<div class="off">x</div>')
+	end
+
+	test "adjacent choices share markup without changing nested conditions or escaping" do
+		compile_equivalent(<<~RUBY, %(<b>&lt;on&gt;</b><i>off</i><br>))
+			def view_template
+				@on = true
+				b { @on ? (@other ? "other" : "<on>") : nil }
+				i { "off" unless @other }
+				br
+			end
+		RUBY
+	end
+
+	test "a large static sibling stays outside the branches" do
+		text = "x" * 1000
+		source = compile_equivalent(<<~RUBY)
+			def view_template
+				span { @on ? "yes" : "no" }
+				p { "#{text}" }
+			end
+		RUBY
+
+		assert_equal source.scan(text).length, 1
+	end
+
 	private def compile_equivalent(source, expected = nil, **)
 		component = Class.new(Phlex::HTML)
 		component.class_eval(source)
