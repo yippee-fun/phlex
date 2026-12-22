@@ -164,6 +164,16 @@ class Phlex::Compiler::Emitter < Refract::MutationVisitor
 
 		while (part = pending.pop)
 			case part
+			in Output::Attributes
+				before = adjacent_text(run)
+				after = adjacent_text(pending)
+				body << chain(run, receiver) unless run.empty?
+				run = []
+				slow = [before && Output::Literal.new(before), *part.parts, after && Output::Literal.new(after)].compact
+				body << unless_node(
+					call(constant("Phlex::Native"), :append_attributes, receiver, *native_arguments([before && string(before), *part.arguments, after && string(after)].compact)),
+					appends(slow, receiver)
+				)
 			in Output::Guard
 				done = @locals.fresh(:done)
 				guards << write(done, Refract::FalseNode.new)
@@ -216,6 +226,16 @@ class Phlex::Compiler::Emitter < Refract::MutationVisitor
 			node.copy(body: surround(node.body, before, after))
 		in Refract::StatementsNode[body: [child]]
 			node.copy(body: [surround(child, before, after)])
+		end
+	end
+
+	private def native_arguments(arguments)
+		arguments.each_with_object([]) do |argument, fused|
+			if Refract::StringNode === argument && Refract::StringNode === fused.last && !(Refract::StringNode === fused[-2] || Refract::IntegerNode === fused[-2])
+				fused[-1] = string(fused.last.unescaped + argument.unescaped)
+			else
+				fused << argument
+			end
 		end
 	end
 

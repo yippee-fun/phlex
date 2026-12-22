@@ -1092,6 +1092,101 @@ static VALUE native_append_text(VALUE self, VALUE buffer, VALUE text) {
 	return buffer;
 }
 
+// Phlex::Native.append_attributes(buffer, *parts): Strings are appended as
+// they are, and an Integer is followed by an attribute's name and value.
+// Returns false, having appended nothing, if Ruby needs to serialise a value.
+#define ATTRIBUTE 0
+#define ATTRIBUTE_STYLE 3
+#define ATTRIBUTE_TEXT 4
+#define ATTRIBUTE_SPLAT 5
+
+typedef struct { VALUE *argv; int argc; } explicit_t;
+
+// Whether a splatted key could be one of the attributes before it, compared by name.
+static int splatted_key_each(VALUE k, VALUE v, VALUE arg) {
+	explicit_t *explicit = (explicit_t *)arg;
+	if (!STATIC_SYM_P(k)) { explicit->argc = -1; return ST_STOP; }
+	const cached_name_t *cached = cached_name(k);
+	if (!cached) { explicit->argc = -1; return ST_STOP; }
+	for (int i = 1; i < explicit->argc; i++) {
+		if (!FIXNUM_P(explicit->argv[i])) continue;
+		VALUE name = explicit->argv[i + 1];
+		i += 2;
+		if (NIL_P(name)) continue;
+		if (RSTRING_LEN(name) == cached->length && memcmp(RSTRING_PTR(name), cached->name, cached->length) == 0) { explicit->argc = -1; return ST_STOP; }
+	}
+	return ST_CONTINUE;
+}
+
+static VALUE native_append_attributes(int argc, VALUE *argv, VALUE self) {
+	rb_check_arity(argc, 1, UNLIMITED_ARGUMENTS);
+	VALUE buffer = argv[0];
+	if (NIL_P(attributes_module) || !plain_string_p(buffer) || ENCODING_GET(buffer) != utf8_index) return Qfalse;
+
+	int coderange = ENC_CODERANGE(buffer);
+	long before = RSTRING_LEN(buffer);
+
+	output_t o;
+	o.receiver = attributes_module;
+	o.string = buffer;
+	rb_str_modify(buffer);
+	o.ptr = RSTRING_PTR(buffer);
+	o.length = before;
+	o.capacity = (long)rb_str_capacity(buffer);
+	o.depth = 0;
+	o.ascii_only = 1;
+
+	for (int i = 1; i < argc; i++) {
+		VALUE part = argv[i];
+		if (!FIXNUM_P(part)) {
+			if (!plain_string_p(part) || !compatible_string(&o, part)) goto fallback;
+			put(&o, RSTRING_PTR(part), RSTRING_LEN(part));
+			continue;
+		}
+		int kind = FIX2INT(part);
+		VALUE name = argv[++i], v = argv[++i];
+		if (kind == ATTRIBUTE_TEXT) {
+			if (!plain_string_p(v) || !compatible_string(&o, v)) goto fallback;
+			put_value(&o, RSTRING_PTR(v), RSTRING_LEN(v), 0);
+			continue;
+		}
+		if (kind == ATTRIBUTE_SPLAT) {
+			if (!plain_hash_p(v)) goto fallback;
+			if (RHASH_SIZE(v) == 0) continue;
+			explicit_t explicit = { argv, i - 2 };
+			rb_hash_foreach(v, splatted_key_each, (VALUE)&explicit);
+			if (explicit.argc < 0) goto fallback;
+			nested_t top = { &o, 0, 0, 0, 0 };
+			rb_hash_foreach(v, top_level_each, (VALUE)&top);
+			if (top.fallback) goto fallback;
+			continue;
+		}
+		if (!RTEST(v)) continue;
+		if (kind == ATTRIBUTE && v != Qtrue && !SYMBOL_P(v) && !plain_string_p(v) && !FIXNUM_P(v) && !plain_array_p(v) && !RB_FLOAT_TYPE_P(v)) goto fallback;
+		if (!compatible_string(&o, name)) goto fallback;
+		if (!put_attribute(&o, kind == ATTRIBUTE_STYLE ? sym_style : Qnil, RSTRING_PTR(name), RSTRING_LEN(name), v, kind == ATTRIBUTE_STYLE ? 0 : kind)) goto fallback;
+	}
+
+	rb_str_set_len(buffer, o.length);
+	if (coderange == ENC_CODERANGE_7BIT || coderange == ENC_CODERANGE_VALID) ENC_CODERANGE_SET(buffer, o.ascii_only ? coderange : ENC_CODERANGE_VALID);
+	else ENC_CODERANGE_CLEAR(buffer);
+	return Qtrue;
+
+fallback:
+	rb_str_set_len(buffer, before);
+	ENC_CODERANGE_SET(buffer, coderange);
+	return Qfalse;
+}
+
+// Phlex::Native.append_content(buffer, content): true if it was handled.
+static VALUE native_append_content(VALUE self, VALUE buffer, VALUE content) {
+	if (NIL_P(content)) return Qtrue;
+	if (SYMBOL_P(content)) content = rb_sym2str(content);
+	else if (!plain_string_p(content)) return Qfalse;
+	native_append_text(self, buffer, content);
+	return Qtrue;
+}
+
 void Init_phlex_native(void) {
 	rb_ext_ractor_safe(true);
 
@@ -1118,6 +1213,8 @@ void Init_phlex_native(void) {
 
 	VALUE mNative = rb_define_module_under(rb_define_module("Phlex"), "Native");
 	rb_define_singleton_method(mNative, "append_text", native_append_text, 2);
+	rb_define_singleton_method(mNative, "append_attributes", native_append_attributes, -1);
+	rb_define_singleton_method(mNative, "append_content", native_append_content, 2);
 	rb_define_singleton_method(mNative, "escape_value", native_escape_value, 1);
 
 	// Prepended to Phlex::SGML::Attributes' singleton class.
