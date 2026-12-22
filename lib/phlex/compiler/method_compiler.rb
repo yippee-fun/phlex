@@ -414,7 +414,7 @@ module Phlex::Compiler
 			buffer = @locals.fresh(:buffer)
 			length = @locals.fresh(:content_length)
 			content = @locals.fresh(:content)
-			empty = attributes.parts.map { |part| (Output::Guarded === part) ? part.with(closing: "></#{tag}>") : part }
+			empty = attributes.parts.map { |part| (Output::Guard === part) ? part.with(closing: "></#{tag}>") : part }
 
 			statements([
 				*attributes.hoisted,
@@ -938,7 +938,18 @@ module Phlex::Compiler
 			Phlex::SGML::Attributes.validate_attribute_name(key_value, name)
 
 			if (folded = fold_conditional(value) { |leaf| (static = static_attribute_value(leaf)) && string(serialized_attribute(key_value, static[0])) })
-				return [hoist ? expression(hoisted_local(folded, hoisted)) : Output::Conditional.new(folded)]
+				if hoist
+					# Save just the decision when both outcomes are literal, so the
+					# emitter can still fuse the surrounding markup into each one.
+					# Nested decisions must all be made before the next attribute.
+					unless simple_conditional?(folded)
+						return [expression(hoisted_local(folded, hoisted))]
+					end
+
+					folded = folded.copy(predicate: hoisted_condition(folded.predicate, hoisted))
+				end
+
+				return [Output::Conditional.new(folded)]
 			end
 
 			if (tokens = token_list(key_value, value, hoisted))
@@ -977,6 +988,17 @@ module Phlex::Compiler
 
 			value = hoisted_local(value, hoisted) unless hoist
 			[typed_attribute(value, name) { call(constant("Phlex::SGML::Attributes"), :attribute, key, string(name), value) }]
+		end
+
+		private def simple_conditional?(node)
+			alternative = (Refract::IfNode === node) ? node.subsequent : node.else_clause
+			Refract::StringNode === node.statements.body.first &&
+				Refract::ElseNode === alternative && Refract::StringNode === alternative.statements.body.first
+		end
+
+		# Keep the expression in condition position, where e.g. a range is a flip-flop.
+		private def hoisted_condition(predicate, hoisted)
+			hoisted_local(if_node(predicate, [Refract::TrueNode.new], else_body: [Refract::FalseNode.new]), hoisted)
 		end
 
 		# Whether an interpolated reference starts with text that rules out a
@@ -1138,9 +1160,7 @@ module Phlex::Compiler
 			texts = token_texts(key_value, tokens, choices.length)
 			return unless texts
 
-			conditions = choices.map do |choice|
-				hoisted_local(if_node(choice.condition, [Refract::TrueNode.new], else_body: [Refract::FalseNode.new]), hoisted)
-			end
+			conditions = choices.map { |choice| hoisted_condition(choice.condition, hoisted) }
 
 			token_tree(conditions, texts)
 		end
@@ -1265,10 +1285,7 @@ module Phlex::Compiler
 
 			return parts if writes.empty?
 
-			# A choice is appended as statements, so the guard can't return it.
-			parts.unshift(literal("")) if Output::Choice === parts.first
-			parts[0] = Output::Guarded.new(statements: writes, result: parts[0], closing:)
-			parts
+			parts.unshift(Output::Guard.new(statements: writes, closing:))
 		end
 
 		# Whether splatting nil into a Hash literal is allowed, as it is in a call.
@@ -1297,11 +1314,8 @@ module Phlex::Compiler
 			Attributes.new(
 				hoisted:,
 				parts: [
-					Output::Guarded.new(
-						statements: [write(attributes, serialized)],
-						result: expression(read(attributes)),
-						closing:
-					),
+					Output::Guard.new(statements: [write(attributes, serialized)], closing:),
+					expression(read(attributes)),
 				]
 			)
 		end

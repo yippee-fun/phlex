@@ -1,7 +1,7 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
-# Benchmarks for the non-compiled runtime: time (benchmark-ips) and allocated objects per render.
+# Rendering benchmarks (components compile on first render by default): time (benchmark-ips) and allocated objects per render.
 #
 #   bundle exec ruby benchmarks/runtime.rb [--yjit] [--only REGEXP] [--time SECONDS] [--warmup SECONDS] [--json PATH] [--digest]
 #
@@ -135,6 +135,22 @@ module RuntimeBenchmark
 					input(type: "text", name: "q", placeholder: "Search", required: true)
 					a(href: "/about", class: "link") { "About" }
 				end
+			end
+		end
+	end
+
+	class ConditionalAttributes < Phlex::HTML
+		def view_template
+			ITEMS.each do |item|
+				button(type: "button", class: ["star", ("selected" if item.id.even?)]) { "Star" }
+			end
+		end
+	end
+
+	class MixedAttributes < Phlex::HTML
+		def view_template
+			ITEMS.each do |item|
+				li(class: "list-item", data: { item_id: item.dom_id }) { span { item.title } }
 			end
 		end
 	end
@@ -332,6 +348,8 @@ module RuntimeBenchmark
 		"components_kit" => -> { ComponentsViaKit.new.call },
 		"components_no_blocks" => -> { ComponentsWithoutBlocks.new.call },
 		"attributes_static" => -> { StaticAttributes.new.call },
+		"attributes_conditional" => -> { ConditionalAttributes.new.call },
+		"attributes_mixed" => -> { MixedAttributes.new.call },
 		"attributes_repeating" => -> { RepeatingAttributes.new.call },
 		"attributes_unique" => -> { UniqueAttributes.new.call },
 		"attributes_unique_urls" => -> { UniqueURLs.new.call },

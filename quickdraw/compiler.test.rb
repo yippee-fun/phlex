@@ -245,7 +245,8 @@ class CompilerTest < Quickdraw::Test
 					__phlex_value_1__ = @cls
 					(if __phlex_state__.should_render?
 						__phlex_done_4__ = false
-						__phlex_state__.buffer.<<("<div").<<(begin
+						__phlex_state__.buffer.<<("<div")
+						begin
 							if ::String.===(__phlex_value_1__)
 								__phlex_escaped_2__ = (if ((__phlex_value_1__.include?('"') || __phlex_value_1__.include?("<")) || __phlex_value_1__.include?(">"))
 									::Phlex::Compiler.escape_value(__phlex_value_1__)
@@ -269,16 +270,14 @@ class CompilerTest < Quickdraw::Test
 								__phlex_escaped_2__ = nil
 							end
 							__phlex_done_4__ = true
-							""
 						ensure
 							__phlex_state__.buffer.<<(">") unless __phlex_done_4__
-						end)
-						if __phlex_escaped_2__
-							__phlex_state__.buffer.<<(' class="').<<(__phlex_escaped_2__).<<('"')
-						else
-							__phlex_state__.buffer.<<(__phlex_text_3__)
 						end
-						__phlex_state__.buffer.<<(">x</div>")
+						if __phlex_escaped_2__
+							__phlex_state__.buffer.<<(' class="').<<(__phlex_escaped_2__).<<('">x</div>')
+						else
+							__phlex_state__.buffer.<<(__phlex_text_3__).<<(">x</div>")
+						end
 					end
 					nil)
 				rescue ::Exception => __phlex_exception__
@@ -300,7 +299,8 @@ class CompilerTest < Quickdraw::Test
 					__phlex_value_1__ = dom_id
 					(if __phlex_state__.should_render?
 						__phlex_done_4__ = false
-						__phlex_state__.buffer.<<("<div").<<(begin
+						__phlex_state__.buffer.<<("<div")
+						begin
 							if ::String.===(__phlex_value_1__)
 								__phlex_escaped_2__ = (if ((__phlex_value_1__.include?('"') || __phlex_value_1__.include?("<")) || __phlex_value_1__.include?(">"))
 									::Phlex::Compiler.escape_value(__phlex_value_1__)
@@ -324,16 +324,14 @@ class CompilerTest < Quickdraw::Test
 								__phlex_escaped_2__ = nil
 							end
 							__phlex_done_4__ = true
-							""
 						ensure
 							__phlex_state__.buffer.<<(">") unless __phlex_done_4__
-						end)
-						if __phlex_escaped_2__
-							__phlex_state__.buffer.<<(' id="').<<(__phlex_escaped_2__).<<('"')
-						else
-							__phlex_state__.buffer.<<(__phlex_text_3__)
 						end
-						__phlex_state__.buffer.<<(">x</div>")
+						if __phlex_escaped_2__
+							__phlex_state__.buffer.<<(' id="').<<(__phlex_escaped_2__).<<('">x</div>')
+						else
+							__phlex_state__.buffer.<<(__phlex_text_3__).<<(">x</div>")
+						end
 					end
 					nil)
 				rescue ::Exception => __phlex_exception__
@@ -356,7 +354,8 @@ class CompilerTest < Quickdraw::Test
 					__phlex_value_2__ = dom_id
 					(if __phlex_state__.should_render?
 						__phlex_done_6__ = false
-						__phlex_state__.buffer.<<("<a").<<(begin
+						__phlex_state__.buffer.<<("<a")
+						begin
 							__phlex_attribute_3__ = ::Phlex::SGML::Attributes.reference_attribute(:href, "href", __phlex_value_1__)
 							if ::String.===(__phlex_value_2__)
 								__phlex_escaped_4__ = (if ((__phlex_value_2__.include?('"') || __phlex_value_2__.include?("<")) || __phlex_value_2__.include?(">"))
@@ -381,16 +380,15 @@ class CompilerTest < Quickdraw::Test
 								__phlex_escaped_4__ = nil
 							end
 							__phlex_done_6__ = true
-							__phlex_attribute_3__
 						ensure
 							__phlex_state__.buffer.<<(">") unless __phlex_done_6__
-						end).<<(' class="x"')
-						if __phlex_escaped_4__
-							__phlex_state__.buffer.<<(' id="').<<(__phlex_escaped_4__).<<('"')
-						else
-							__phlex_state__.buffer.<<(__phlex_text_5__)
 						end
-						__phlex_state__.buffer.<<(">x</a>")
+						__phlex_state__.buffer.<<(__phlex_attribute_3__)
+						if __phlex_escaped_4__
+							__phlex_state__.buffer.<<(' class="x" id="').<<(__phlex_escaped_4__).<<('">x</a>')
+						else
+							__phlex_state__.buffer.<<(' class="x"').<<(__phlex_text_5__).<<(">x</a>")
+						end
 					end
 					nil)
 				rescue ::Exception => __phlex_exception__
@@ -410,14 +408,15 @@ class CompilerTest < Quickdraw::Test
 				begin
 					__phlex_state__ = @_state
 					__phlex_value_1__ = if active?
-						' class="on"'
+						true
 					else
-						""
+						false
 					end
 					__phlex_value_2__ = @id
 					(if __phlex_state__.should_render?
 						__phlex_done_5__ = false
-						__phlex_state__.buffer.<<("<div").<<(begin
+						__phlex_state__.buffer.<<("<div")
+						begin
 							if ::String.===(__phlex_value_2__)
 								__phlex_escaped_3__ = (if ((__phlex_value_2__.include?('"') || __phlex_value_2__.include?("<")) || __phlex_value_2__.include?(">"))
 									::Phlex::Compiler.escape_value(__phlex_value_2__)
@@ -441,16 +440,19 @@ class CompilerTest < Quickdraw::Test
 								__phlex_escaped_3__ = nil
 							end
 							__phlex_done_5__ = true
-							__phlex_value_1__
 						ensure
 							__phlex_state__.buffer.<<("></div>") unless __phlex_done_5__
+						end
+						__phlex_state__.buffer.<<(if __phlex_value_1__
+							' class="on"'
+						else
+							""
 						end)
 						if __phlex_escaped_3__
-							__phlex_state__.buffer.<<(' id="').<<(__phlex_escaped_3__).<<('"')
+							__phlex_state__.buffer.<<(' id="').<<(__phlex_escaped_3__).<<('"></div>')
 						else
-							__phlex_state__.buffer.<<(__phlex_text_4__)
+							__phlex_state__.buffer.<<(__phlex_text_4__).<<("></div>")
 						end
-						__phlex_state__.buffer.<<("></div>")
 					end
 					nil)
 				rescue ::Exception => __phlex_exception__
@@ -472,7 +474,8 @@ class CompilerTest < Quickdraw::Test
 					__phlex_value_1__ = @id
 					(if __phlex_state__.should_render?
 						__phlex_done_4__ = false
-						__phlex_state__.buffer.<<("<div").<<(begin
+						__phlex_state__.buffer.<<("<div")
+						begin
 							if ::String.===(__phlex_value_1__)
 								__phlex_escaped_2__ = (if ((__phlex_value_1__.include?('"') || __phlex_value_1__.include?("<")) || __phlex_value_1__.include?(">"))
 									::Phlex::Compiler.escape_value(__phlex_value_1__)
@@ -496,16 +499,14 @@ class CompilerTest < Quickdraw::Test
 								__phlex_escaped_2__ = nil
 							end
 							__phlex_done_4__ = true
-							""
 						ensure
 							__phlex_state__.buffer.<<("></div>") unless __phlex_done_4__
-						end)
-						if __phlex_escaped_2__
-							__phlex_state__.buffer.<<(' data-card-id="').<<(__phlex_escaped_2__).<<('"')
-						else
-							__phlex_state__.buffer.<<(__phlex_text_3__)
 						end
-						__phlex_state__.buffer.<<(" data-card-open></div>")
+						if __phlex_escaped_2__
+							__phlex_state__.buffer.<<(' data-card-id="').<<(__phlex_escaped_2__).<<('" data-card-open></div>')
+						else
+							__phlex_state__.buffer.<<(__phlex_text_3__).<<(" data-card-open></div>")
+						end
 					end
 					nil)
 				rescue ::Exception => __phlex_exception__
@@ -530,11 +531,11 @@ class CompilerTest < Quickdraw::Test
 						false
 					end
 					(if __phlex_state__.should_render?
-						__phlex_state__.buffer.<<("<div").<<(if __phlex_value_1__
-							' class="card active"'
+						__phlex_state__.buffer.<<(if __phlex_value_1__
+							'<div class="card active"></div>'
 						else
-							' class="card"'
-						end).<<("></div>")
+							'<div class="card"></div>'
+						end)
 					end
 					nil)
 				rescue ::Exception => __phlex_exception__
@@ -574,11 +575,11 @@ class CompilerTest < Quickdraw::Test
 				begin
 					__phlex_state__ = @_state
 					(if __phlex_state__.should_render?
-						__phlex_state__.buffer.<<("<span>").<<(if @active
-							"&lt;on&gt;"
+						__phlex_state__.buffer.<<(if @active
+							"<span>&lt;on&gt;</span>"
 						else
-							"off"
-						end).<<("</span>")
+							"<span>off</span>"
+						end)
 					end
 					nil)
 				rescue ::Exception => __phlex_exception__

@@ -19,10 +19,9 @@ module Phlex::Compiler::Output
 	# whole text. Appended as statements, so the String needn't be copied.
 	Choice = Data.define(:escaped, :text, :prefix, :suffix)
 
-	# Statements that serialise attributes into locals, then the part to
-	# append, with the closing text appended instead if the statements exit
-	# early. The runtime closes an opening tag however serialisation exits.
-	Guarded = Data.define(:statements, :result, :closing)
+	# Serialise every attribute before appending any of them, closing the
+	# opening tag if serialisation exits early.
+	Guard = Data.define(:statements, :closing)
 
 	# Stands in for a statement in the method's tree until it's emitted.
 	module Statement

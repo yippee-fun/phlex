@@ -1,13 +1,14 @@
 # frozen_string_literal: true
 
 # Lowers the output nodes MethodCompiler left in a method's tree to Ruby.
-# Each run of appends becomes one chain of `<<` on the buffer behind the
+# Each run of appends becomes chains of `<<` on the buffer behind one
 # render check, with adjacent literals fused, and each enclosure becomes an
 # `ensure` that appends its closing text if the body exits early.
 class Phlex::Compiler::Emitter < Refract::MutationVisitor
 	include Phlex::Compiler::Builder
 
 	Output = Phlex::Compiler::Output
+	BRANCH_LITERAL_LIMIT = 256
 
 	def initialize(locals)
 		super()
@@ -153,28 +154,75 @@ class Phlex::Compiler::Emitter < Refract::MutationVisitor
 		parenthesized([if_node(should_render, appends(parts, buffer)), Refract::NilNode.new])
 	end
 
-	# One chain for each run of parts, and a choice of appends for each Choice.
+	# The guard runs after the tag name and before any attributes. Flush the
+	# current chain there, so the guard doesn't need to append a placeholder.
 	private def appends(parts, receiver)
-		@guards = []
+		guards = []
+		body = []
+		run = []
+		pending = fuse(parts).reverse
 
-		chains = parts.slice_when { |a, b| Output::Choice === a || Output::Choice === b }.map do |run|
-			case run
-			in [Output::Choice => choice]
-				if_node(
-					read(choice.escaped),
-					[chain([Output::Literal.new(choice.prefix), Output::Expression.new(read(choice.escaped)), Output::Literal.new(choice.suffix)], receiver)],
-					else_body: [call(receiver, :<<, read(choice.text))]
-				)
-			else
-				chain(run, receiver)
+		while (part = pending.pop)
+			case part
+			in Output::Guard
+				done = @locals.fresh(:done)
+				guards << write(done, Refract::FalseNode.new)
+				body << chain(run, receiver) unless run.empty?
+				run = []
+				body << guard(part, receiver, done)
+			in Output::Choice
+				before = adjacent_text(run)
+				body << chain(run, receiver) unless run.empty?
+				run = []
+				body << choice(part, receiver, before, adjacent_text(pending))
+			in Output::Conditional
+				before = adjacent_text(run)
+				after = adjacent_text(pending)
+				run << ((before || after) ? surround(part.node, before, after) : part.node)
+			in Output::Expression then run << part.node
+			in Output::Literal then run << part
 			end
 		end
 
-		[*@guards, *chains]
+		body << chain(run, receiver) unless run.empty?
+		[*guards, *body]
+	end
+
+	# Fold a short neighbouring literal into each branch, without copying
+	# whole sections of a page into every alternative.
+	private def adjacent_text(parts)
+		parts.pop.text if Output::Literal === parts.last && parts.last.text.bytesize <= BRANCH_LITERAL_LIMIT
+	end
+
+	private def choice(part, receiver, before, after)
+		value = [string("#{before}#{part.prefix}"), read(part.escaped), string("#{part.suffix}#{after}")]
+		other = [before && string(before), read(part.text), after && string(after)].compact
+		if_node(read(part.escaped), [chain(value, receiver)], else_body: [chain(other, receiver)])
+	end
+
+	# Only the leaves of a folded conditional are output. Leave its
+	# predicates alone, including any string literals they contain.
+	private def surround(node, before, after)
+		case node
+		in Refract::StringNode
+			string("#{before}#{node.unescaped}#{after}")
+		in Refract::IfNode
+			node.copy(statements: surround(node.statements, before, after), subsequent: surround(node.subsequent, before, after))
+		in Refract::UnlessNode
+			node.copy(statements: surround(node.statements, before, after), else_clause: surround(node.else_clause, before, after))
+		in Refract::ElseNode
+			node.copy(statements: surround(node.statements, before, after))
+		in Refract::ParenthesesNode
+			node.copy(body: surround(node.body, before, after))
+		in Refract::StatementsNode[body: [child]]
+			node.copy(body: [surround(child, before, after)])
+		end
 	end
 
 	private def chain(parts, receiver)
-		fuse(parts).reduce(receiver) { |chained, part| call(chained, :<<, lower(part, receiver)) }
+		parts.reduce(receiver) do |chained, part|
+			call(chained, :<<, (Output::Literal === part) ? string(part.text) : part)
+		end
 	end
 
 	private def fuse(parts)
@@ -187,24 +235,12 @@ class Phlex::Compiler::Emitter < Refract::MutationVisitor
 		end
 	end
 
-	private def lower(part, receiver)
-		case part
-		in Output::Literal then string(part.text)
-		in Output::Conditional | Output::Expression then part.node
-		in Output::Guarded then guard(part, receiver)
-		end
-	end
-
-	# The guard is an expression inside the append chain, so the opening tag's
-	# text has already been appended when the closing text is. Its local is set
-	# before the chain because YJIT in Ruby 4.0 leaves compiled code for good at a
-	# constant that's first read straight after a short run of local reads or writes.
-	private def guard(part, receiver)
-		done = @locals.fresh(:done)
-		@guards << write(done, Refract::FalseNode.new)
-
+	# Set the guard local before the chain because YJIT in Ruby 4.0 leaves
+	# compiled code for good at a constant first read just after a short run
+	# of local reads or writes.
+	private def guard(part, receiver, done)
 		begin_node(
-			[*part.statements, write(done, Refract::TrueNode.new), lower(part.result, receiver)],
+			[*part.statements, write(done, Refract::TrueNode.new)],
 			ensure_clause: ensure_node([unless_node(read(done), [call(receiver, :<<, string(part.closing))], inline: true)])
 		)
 	end
