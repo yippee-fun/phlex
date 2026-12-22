@@ -17,6 +17,7 @@ class Phlex::Compiler::Environment
 	INSTANCE_VARIABLE_GET = Kernel.instance_method(:instance_variable_get)
 	CONST_GET = Module.instance_method(:const_get)
 	CONST_DEFINED = Module.instance_method(:const_defined?)
+	CONSTANTS = Module.instance_method(:constants)
 	AUTOLOAD = Module.instance_method(:autoload?)
 	ANCESTORS = Module.instance_method(:ancestors)
 	KIT_SOURCE_PATH = Phlex::Kit.instance_method(:const_added).source_location[0]
@@ -255,6 +256,21 @@ class Phlex::Compiler::Environment
 		return unless (path = INSTANCE_VARIABLE_GET.bind_call(kit, :@__phlex_component_paths__)&.[](name))
 
 		path if own_const_get?(path)
+	end
+
+	# Whether a constant path can read a kit component: each constant along it
+	# is public, and no module has a `const_missing` a private one would reach.
+	def constant_path?(path)
+		# `::BEGIN` and `::END` are syntax errors.
+		return false if path.first in :BEGIN | :END
+
+		path.reduce(Object) do |namespace, name|
+			return false unless CONSTANTS.bind_call(namespace, false).include?(name) && METHOD.bind_call(namespace, :const_missing).owner.equal?(Module)
+
+			CONST_GET.bind_call(namespace, name, false)
+		end
+
+		true
 	end
 
 	# A `const_get` of the module's own could have effects, and arguments are

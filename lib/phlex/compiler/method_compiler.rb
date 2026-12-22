@@ -281,8 +281,37 @@ module Phlex::Compiler
 			# Counted as compiled output, so a block it's in is only used with self unchanged.
 			@appends += 1
 			@environment.inlined.merge([node.name, :render])
-			new_component = Refract::CallNode.new(receiver: kit_lookup(component), name: :new, arguments: arguments.empty? ? nil : Refract::ArgumentsNode.new(arguments:))
+			new_component = Refract::CallNode.new(receiver: kit_component(component), name: :new, arguments: arguments.empty? ? nil : Refract::ArgumentsNode.new(arguments:))
 			statements([*hoisted, visit(call(nil, :render, new_component, block: node.block))])
+		end
+
+		# Ruby caches a constant path, but not the `const_get` calls the kit's
+		# method makes, which unlike a path reach a private constant, or one with
+		# the same name at the top level. The constants may change after
+		# compiling, so when the path can't be read those calls are made instead.
+		private def kit_component(path)
+			return kit_lookup(path) unless @environment.constant_path?(path)
+
+			# Outside the rescue, so what those calls raise has no `cause`.
+			parenthesized([
+				Refract::OrNode.new(
+					left: begin_node(
+						[constant(path.join("::"))],
+						rescue_clause: rescue_node(
+							[constant("NameError")],
+							Refract::LocalVariableTargetNode.new(name: Locals::EXCEPTION, depth: nil),
+							[
+								unless_node(
+									call(constant("Phlex::Compiler"), :kit_constant_error?, read(Locals::EXCEPTION), string(path.join("::"))),
+									[call(constant("Kernel"), :raise, read(Locals::EXCEPTION))]
+								),
+							]
+						)
+					),
+					operator: "||",
+					right: kit_lookup(path)
+				),
+			])
 		end
 
 		# The kit's method finds its component with these calls, from the top level.
@@ -1014,7 +1043,7 @@ module Phlex::Compiler
 			statement = lower_cases(typed.cases) do |outcome|
 				case outcome
 				in Value[node] then [write(escaped, node)]
-				in Text[node] then [write(escaped, Refract::NilNode.new), write(text, node)]
+				in Text[node] then [write(text, node), write(escaped, Refract::NilNode.new)]
 				end
 			end
 
@@ -1185,6 +1214,9 @@ module Phlex::Compiler
 		# The runtime only copies the string if it has characters to escape, and
 		# checks for them as this does.
 		private def quoted(node)
+			# The C extension finds there's nothing to escape faster than Ruby can ask.
+			return call(constant("Phlex::Native"), :escape_value, node) if defined?(Phlex::Native)
+
 			escapable = Refract::OrNode.new(
 				left: Refract::OrNode.new(left: call(node, :include?, string('"')), operator: "||", right: call(node, :include?, string("<"))),
 				operator: "||",
@@ -1239,8 +1271,15 @@ module Phlex::Compiler
 			parts
 		end
 
+		# Whether splatting nil into a Hash literal is allowed, as it is in a call.
+		# After another pair, a splat then builds the same Hash in either, but YJIT
+		# doesn't compile a call that splats. A splat that comes first can keep the
+		# splatted Hash's class and default.
+		SPLATS_IN_LITERALS = RUBY_ENGINE == "ruby" && RUBY_VERSION.to_f >= 4.0
+
 		private def compile_attribute_hash(element, keyword_hash, closing)
 			hash = case keyword_hash.elements
+				in [Refract::AssocNode, *] if SPLATS_IN_LITERALS then Refract::HashNode.new(elements: keyword_hash.elements)
 				in [*, Refract::AssocSplatNode, *] then call(constant("Phlex::Compiler"), :keywords, keyword_hash)
 				else Refract::HashNode.new(elements: keyword_hash.elements)
 			end

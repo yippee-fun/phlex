@@ -34,6 +34,7 @@ module Phlex::Compiler::CoreCalls
 		Phlex::SGML::Attributes.singleton_class => nil,
 		Phlex::SGML::Elements.singleton_class => nil,
 		Phlex::Compiler.singleton_class => nil,
+		**(defined?(Phlex::Native) ? { Phlex::Native.singleton_class => nil } : {}),
 		Phlex::SGML::State => nil,
 	}.freeze
 
@@ -57,8 +58,9 @@ module Phlex::Compiler::CoreCalls
 	# Phlex's own methods compiled code calls, whose redefinition would change
 	# it but not the runtime, which doesn't call them.
 	HELPERS = {
-		Phlex::Compiler.singleton_class => %i[keywords escape_value symbol_value yield_component nested_attributes],
+		Phlex::Compiler.singleton_class => %i[keywords escape_value symbol_value kit_constant_error? yield_component nested_attributes],
 		Phlex::SGML::Attributes.singleton_class => %i[attribute reference_attribute generate_attributes],
+		**(defined?(Phlex::Native) ? { Phlex::Native.singleton_class => %i[escape_value] } : {}),
 	}.freeze
 
 	PHLEX_PATH = "#{File.dirname(__dir__)}/"
@@ -115,7 +117,7 @@ module Phlex::Compiler::CoreCalls
 		if (path = method.source_location&.first)
 			path.start_with?(PHLEX_PATH)
 		else
-			defined?(Phlex::Native::Attributes) && method.owner.equal?(Phlex::Native::Attributes)
+			defined?(Phlex::Native) && [Phlex::Native::Attributes, Phlex::Native.singleton_class].any? { |owner| owner.equal?(method.owner) }
 		end
 	end
 

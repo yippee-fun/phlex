@@ -49,6 +49,21 @@ class ContentYieldingTest < Quickdraw::Test
 		end
 	end
 
+	class YieldsOneArgument < Phlex::HTML
+		def initialize(argument) = @argument = argument
+		def view_template = div { yield(@argument) }
+	end
+
+	test "a content block given one argument receives it as it would from a yield" do
+		assert_equal YieldsOneArgument.call([1, 2]) { |a, b| b.inspect }, "<div>2</div>"
+		assert_equal YieldsOneArgument.call([1, 2]) { |a| a.inspect.tr(" ", "") }, "<div>[1,2]</div>"
+		assert_equal YieldsOneArgument.call([1, 2]) { |*a| a.inspect }, "<div>[[1, 2]]</div>"
+		assert_equal YieldsOneArgument.call(nil) { |*a| a.inspect }, "<div>[nil]</div>"
+		assert_equal YieldsOneArgument.call({ a: 1 }) { |a = nil, **b| [a, b].inspect.delete(" ") }, "<div>#{Phlex::Escape.html_escape([{ a: 1 }, {}].inspect.delete(' '))}</div>"
+		assert_equal YieldsOneArgument.new([1, 2]).call(&-> (a) { a.join("-") }), "<div>1-2</div>"
+		assert_equal YieldsOneArgument.new("a").call(&:upcase), "<div>A</div>"
+	end
+
 	test "content blocks given arguments output their return value only when they output nothing" do
 		assert_equal YieldsArguments.call { |_, b| b + 1 }, "<div>3</div>"
 		assert_equal(YieldsArguments.call { |c, b| c.span { b }; b }, "<div><span>2</span></div>")

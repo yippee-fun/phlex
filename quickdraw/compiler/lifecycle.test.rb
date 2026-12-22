@@ -101,8 +101,9 @@ class CompilerLifecycleTest < Quickdraw::Test
 			RUBY
 		) do
 			with_lazy_compilation do
-				LifecycleWaits.call
+				2.times { LifecycleWaits.call }
 				assert Phlex::Compiler.compiled?(LifecycleWaits)
+				assert_settled LifecycleWaits
 
 				locked = Queue.new
 				release = Queue.new
@@ -2486,6 +2487,232 @@ class CompilerLifecycleTest < Quickdraw::Test
 		end
 	end
 
+	def assert_settled(component)
+		assert_equal component.__phlex_settled__, Phlex.__settling_epoch__
+	end
+
+	test "a component that rendered while the compiler was disabled compiles once it's enabled" do
+		with_component_files(
+			"disabled_first.rb" => <<~RUBY
+				# frozen_string_literal: true
+				class LifecycleDisabledFirst < Phlex::HTML
+					def view_template = div { "disabled first" }
+				end
+			RUBY
+		) do
+			without_lazy_compilation do
+				LifecycleDisabledFirst.call
+				assert_settled LifecycleDisabledFirst
+				refute Phlex::Compiler.compiled?(LifecycleDisabledFirst)
+			end
+
+			with_lazy_compilation do
+				assert_equal LifecycleDisabledFirst.call, "<div>disabled first</div>"
+				assert Phlex::Compiler.compiled?(LifecycleDisabledFirst)
+			end
+		end
+	end
+
+	test "a component that rendered while an ancestor said compile false compiles once it says true" do
+		with_component_files(
+			"changes_setting.rb" => <<~RUBY
+				# frozen_string_literal: true
+				class LifecycleChangesSetting < Phlex::HTML
+					compile false
+				end
+
+				class LifecycleInheritsSetting < LifecycleChangesSetting
+					def view_template = div { "inherits" }
+				end
+			RUBY
+		) do
+			with_lazy_compilation do
+				LifecycleInheritsSetting.call
+				assert_settled LifecycleInheritsSetting
+
+				LifecycleChangesSetting.compile true
+				assert_equal LifecycleInheritsSetting.call, "<div>inherits</div>"
+				assert Phlex::Compiler.compiled?(LifecycleInheritsSetting)
+			end
+		end
+	end
+
+	test "a class settled while something else changes the epoch asks again" do
+		component = Class.new(Phlex::HTML) { compile false }
+		epoch = Phlex.__settling_epoch__
+
+		with_lazy_compilation do
+			Phlex::Compiler.settle(component, epoch)
+			Phlex.__unsettle__
+			refute_equal component.__phlex_settled__, Phlex.__settling_epoch__
+		end
+	end
+
+	test "a frozen class that never settled still renders" do
+		with_component_files(
+			"frozen_unsettled.rb" => <<~RUBY
+				# frozen_string_literal: true
+				class LifecycleFrozenUnsettled < Phlex::HTML
+					def view_template = div { "frozen" }
+				end
+			RUBY
+		) do
+			LifecycleFrozenUnsettled.freeze
+
+			with_lazy_compilation do
+				2.times { assert_equal LifecycleFrozenUnsettled.call, "<div>frozen</div>" }
+				assert_equal LifecycleFrozenUnsettled.__phlex_settled__, nil
+			end
+		end
+	end
+
+	test "a component overriding class compiles the class it is" do
+		with_component_files(
+			"overrides_class.rb" => <<~RUBY
+				# frozen_string_literal: true
+				class LifecycleOverridesClass < Phlex::HTML
+					def initialize(class:) = @class = binding.local_variable_get(:class)
+					attr_reader :class
+					def view_template = div(class: @class) { "x" }
+				end
+			RUBY
+		) do
+			with_lazy_compilation do
+				2.times { assert_equal LifecycleOverridesClass.new(class: "a").call, %(<div class="a">x</div>) }
+				assert Phlex::Compiler.compiled?(LifecycleOverridesClass)
+				assert_settled LifecycleOverridesClass
+			end
+		end
+	end
+
+	KIT_FILE = {
+		"kit_page.rb" => <<~RUBY,
+			# frozen_string_literal: true
+			module LifecycleKit
+				extend Phlex::Kit
+
+				class Card < Phlex::HTML
+					def view_template = hr
+				end
+			end
+
+			class LifecycleKitPage < Phlex::HTML
+				include LifecycleKit
+
+				def view_template = Card()
+			end
+		RUBY
+	}.freeze
+
+	def with_kit
+		with_component_files(KIT_FILE) do
+			Phlex::Compiler.compile(LifecycleKitPage)
+			assert_equal LifecycleKitPage.call, "<hr>"
+			yield
+		ensure
+			[:LifecycleKit, :LifecycleKitPage].each { |name| Object.__send__(:remove_const, name) }
+		end
+	end
+
+	test "a compiled kit call still reaches a component made private after compiling" do
+		with_kit do
+			LifecycleKit.__send__(:private_constant, :Card)
+			assert_equal LifecycleKitPage.call, "<hr>"
+
+			Object.__send__(:private_constant, :LifecycleKit)
+			assert_equal LifecycleKitPage.call, "<hr>"
+		end
+	end
+
+	test "a compiled kit call loads a component that's now private and autoloaded" do
+		with_kit do
+			Dir.mktmpdir do |dir|
+				path = File.join(dir, "card.rb")
+				File.write(path, "module LifecycleKit\n\tclass Card < Phlex::HTML\n\t\tdef view_template = br\n\tend\nend\n")
+				LifecycleKit.__send__(:remove_const, :Card)
+				LifecycleKit.autoload(:Card, path)
+				LifecycleKit.__send__(:private_constant, :Card)
+
+				assert_equal LifecycleKitPage.call, "<br>"
+			end
+		end
+	end
+
+	test "a kit with a const_missing of its own is looked up as its method does" do
+		with_kit do
+			LifecycleKit.define_singleton_method(:const_missing) { |name| raise "missing #{name}" }
+			Phlex::Compiler.recompile(LifecycleKitPage)
+			LifecycleKit.__send__(:private_constant, :Card)
+			assert_equal LifecycleKitPage.call, "<hr>"
+		end
+	end
+
+	if defined?(::Ractor)
+		test "a compiled kit call reaches a private component, and names a missing one, in another Ractor" do
+			with_kit do
+				experimental = Warning[:experimental]
+				Warning[:experimental] = false
+				in_ractor = -> {
+					ractor = Ractor.new do
+						LifecycleKitPage.call
+					rescue Exception => e
+						e.message
+					end
+					ractor.respond_to?(:value) ? ractor.value : ractor.take
+				}
+
+				LifecycleKit.__send__(:private_constant, :Card)
+				assert_equal in_ractor.call, "<hr>"
+
+				LifecycleKit.__send__(:remove_const, :Card)
+				assert_equal in_ractor.call, "uninitialized constant LifecycleKit::Card"
+			ensure
+				Warning[:experimental] = experimental
+			end
+		end
+	end
+
+	test "the compiler can be turned off in a signal handler" do
+		without_lazy_compilation do
+			previous = trap("USR2") { Phlex::Compiler.disable! }
+			epoch = Phlex.__settling_epoch__
+			Process.kill("USR2", Process.pid)
+			sleep 0.01 while epoch.equal?(Phlex.__settling_epoch__)
+			refute Phlex::Compiler.enabled?
+		ensure
+			trap("USR2", previous || "DEFAULT")
+		end
+	end
+
+	test "a compiled kit call finds a component replaced after compiling, and raises once it's gone" do
+		with_kit do
+			LifecycleKit.__send__(:remove_const, :Card)
+			error = assert_raises(NameError) { LifecycleKitPage.call }
+			assert_equal error.message, "uninitialized constant LifecycleKit::Card"
+			assert_equal error.cause, nil
+
+			LifecycleKit.const_set(:Card, Class.new(Phlex::HTML) { def view_template = br })
+			assert_equal LifecycleKitPage.call, "<br>"
+		end
+	end
+
+	test "a kit component whose file raises a NameError as a compiled kit call autoloads it is loaded once" do
+		with_kit do
+			LifecycleKit.__send__(:remove_const, :Card)
+
+			Dir.mktmpdir do |dir|
+				path = File.join(dir, "card.rb")
+				File.write(path, "LifecycleKit::LOADS << 1\nLifecycleKitUndefined\n")
+				LifecycleKit.const_set(:LOADS, [])
+				LifecycleKit.autoload(:Card, path)
+
+				error = assert_raises(NameError) { LifecycleKitPage.call }
+				assert_equal error.name, :LifecycleKitUndefined
+				assert_equal LifecycleKit::LOADS, [1]
+			end
+		end
+	end
+
 	test "a component compiles on its first render unless its class or an ancestor says compile false" do
 		with_component_files(
 			"settings.rb" => <<~RUBY
@@ -2676,6 +2903,8 @@ class CompilerLifecycleTest < Quickdraw::Test
 		) do
 			with_lazy_compilation do
 				Phlex::Compiler.compile(LifecycleRecompiledParent)
+				LifecycleUncompiledChild.call
+				assert_settled LifecycleUncompiledChild
 
 				locked = Queue.new
 				release = Queue.new

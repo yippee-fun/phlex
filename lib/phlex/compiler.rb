@@ -159,6 +159,20 @@ module Phlex::Compiler
 		(name.include?('"') || name.include?("<") || name.include?(">")) ? name.gsub(Phlex::SGML::Attributes::UNSAFE_VALUE_CHARS, Phlex::SGML::Attributes::VALUE_ESCAPES) : name
 	end
 
+	# Whether reading a kit component's constant path raised the exception
+	# because one of the path's own constants is private or missing, rather than
+	# as one was loaded. Any Ractor can call it, so it takes its own reflection.
+	def self.kit_constant_error?(exception, path)
+		receiver, name = exception.receiver, exception.name
+		return false unless Module === receiver
+
+		constant = receiver.equal?(Object) ? name.name : "#{Module.instance_method(:name).bind_call(receiver)}::#{name}"
+		path == constant || path.start_with?("#{constant}::")
+	rescue ::ArgumentError
+		# Raised by a NameError made without a receiver.
+		false
+	end
+
 	# Compiled code yields to an element's block with this when the block can't
 	# be inlined, as the element method yields to it.
 	def self.yield_component(component) = yield(component)
@@ -183,11 +197,13 @@ module Phlex::Compiler
 	def self.enable!(on_failure: DEFAULT_FAILURE_HANDLER)
 		@on_failure = on_failure
 		@enabled = true
+		Phlex.__unsettle__
 	end
 
 	# Stops every component compiling on its first render, whatever its class says.
 	def self.disable!
 		@enabled = false
+		Phlex.__unsettle__
 	end
 
 	# The compiler's own state on a class is read and written directly, so a
@@ -202,9 +218,9 @@ module Phlex::Compiler
 		IVAR_GET.bind_call(component, :@__phlex_compiled__) == true
 	end
 
-	# Runs on every render, so a component that's compiled, failed to, can't
-	# be or says not to returns without the lock, and doesn't wait for another
-	# to compile. A render the compiler itself causes, such as by autoloading
+	# Runs on every render until the class is settled, so a component that's
+	# compiled, failed to, can't be or says not to returns without the lock, and
+	# doesn't wait for another to compile. A render the compiler itself causes, such as by autoloading
 	# a class that's precompiled as it loads, is left to the next one. The
 	# check is repeated under the lock, so two first renders racing each other
 	# still compile and report once. A render that starts during a
@@ -212,9 +228,12 @@ module Phlex::Compiler
 	# handler runs outside it, since it may well render something.
 	def self.compile_on_first_render(component, on_failure: @on_failure)
 		return unless Phlex.__main_ractor__?
+
+		# Read before anything it covers, so a change made meanwhile leaves the class unsettled.
+		epoch = Phlex.__settling_epoch__
+
 		# A recompilation replaces methods even while disabled, so a render still waits for it.
-		return unless @enabled || @recompiling
-		return if !@recompiling && settled?(component)
+		return settle(component, epoch) if !@recompiling && (!@enabled || settled?(component))
 		# Reached from inside a compilation, such as by a class it autoloads.
 		return if MUTEX.owned?
 
@@ -246,6 +265,13 @@ module Phlex::Compiler
 		compiled?(component) || FAILURES.key?(component) || FROZEN.bind_call(component) || !COMPILE.bind_call(component)
 	end
 
+	# Lets the class render without asking again until the epoch changes. A
+	# frozen class can't remember, so it asks each time.
+	def self.settle(component, epoch)
+		IVAR_SET.bind_call(component, :@__phlex_settled__, epoch) unless FROZEN.bind_call(component)
+		nil
+	end
+
 	# Compiles the component as its first render would: unless it says
 	# `compile false`, and reporting a failure to the handler once, which
 	# leaves it rendering uncompiled. Use it before forking or starting Ractors.
@@ -272,6 +298,8 @@ module Phlex::Compiler
 				FAILURES.delete(component)
 				FORGOTTEN[component] = true
 			end
+
+			Phlex.__unsettle__
 
 			forgotten = -> (owner) { FORGOTTEN.key?(owner) && descendants_of(owner).all? { |descendant| FORGOTTEN.key?(descendant) } }
 
@@ -575,6 +603,7 @@ module Phlex::Compiler
 		MUTEX.synchronize do
 			# Its subclasses render the methods being replaced too.
 			@recompiling = true
+			Phlex.__unsettle__
 			forget_inlined(component)
 
 			defining_files(component).each do |path|
