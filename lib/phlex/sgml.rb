@@ -285,10 +285,8 @@ class Phlex::SGML
 			if renderable < Phlex::SGML
 				render(renderable.new, &)
 			else
-				raise Phlex::ArgumentError.new("You can't render a #{renderable.inspect}.")
+				__render_object__(renderable, &)
 			end
-		when Enumerable
-			renderable.each { |r| render(r, &) }
 		when Proc, Method
 			if renderable.arity == 0
 				__yield_content_with_no_yield_args__(&renderable)
@@ -300,7 +298,7 @@ class Phlex::SGML
 		when nil
 			__yield_content__(&) if block_given?
 		else
-			raise Phlex::ArgumentError.new("You can't render a #{renderable.inspect}.")
+			__render_object__(renderable, &)
 		end
 
 		nil
@@ -526,6 +524,17 @@ class Phlex::SGML
 		end
 
 		true
+	end
+
+	# Renders what `render` doesn't recognise. An integration overrides this
+	# rather than `render`, because the compiler only inlines kit components and
+	# svg blocks while `render` is Phlex's own.
+	private def __render_object__(renderable, &)
+		if Enumerable === renderable && !(Class === renderable)
+			renderable.each { |r| render(r, &) }
+		else
+			raise Phlex::ArgumentError.new("You can't render a #{renderable.inspect}.")
+		end
 	end
 
 	private def __attributes__(attributes)
