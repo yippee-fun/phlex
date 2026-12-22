@@ -1,6 +1,6 @@
-// Native attribute serialisation for Phlex.
+// Native attribute serialisation and text escaping for Phlex.
 //
-// Every function here mirrors a method in lib/phlex/sgml/attributes.rb and
+// Attribute serialisation mirrors lib/phlex/sgml/attributes.rb and
 // must produce byte-identical output. Anything outside the common path (Set,
 // Date, Time, SafeObject, :style, subclasses, objects with singleton classes,
 // non-ASCII top-level names, broken encodings, or anything the Ruby version
@@ -27,6 +27,7 @@
 #define PREFIX_CAPACITY 1024
 #define NORMALIZED_CAPACITY 16
 
+static ID id_Escape, id_html_escape, id_append;
 static ID id_to_s, id_escape_value, id_unsafe_reference_p, id_unsafe_reference_list_p, id_Phlex, id_SGML, id_Attributes, id_SafeObject, id_SafeValue;
 static VALUE sym_style, sym_id, sym_underscore;
 static VALUE empty_string;
@@ -972,6 +973,84 @@ fallback:
 	return rb_funcall(attributes_module, id_escape_value, 1, v);
 }
 
+// Text also escapes ampersands and single quotes. Find the first byte
+// ERB would escape so unchanged strings can be appended as they are.
+static inline long text_index(const char *p, long n) {
+	long i = 0;
+#if defined(PHLEX_NEON)
+	// Each special byte has a different low nibble. For every other nibble
+	// the candidate has a different low nibble, so it can never match.
+	const uint8x16_t candidates = { 1, 0, '"', 0, 0, 0, '&', '\'', 0, 0, 0, 0, '<', 0, '>', 0 };
+	for (; n - i >= 16; i += 16) {
+		uint8x16_t bytes = vld1q_u8((const uint8_t *)(p + i));
+		uint8x16_t hits = vceqq_u8(bytes, vqtbl1q_u8(candidates, vandq_u8(bytes, vdupq_n_u8(15))));
+		uint64_t mask = vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(hits), 4)), 0);
+		if (mask) return i + (__builtin_ctzll(mask) >> 2);
+	}
+#elif defined(PHLEX_SSE2)
+	for (; n - i >= 16; i += 16) {
+		__m128i bytes = _mm_loadu_si128((const __m128i *)(p + i));
+		__m128i quotes = _mm_cmpeq_epi8(bytes, _mm_set1_epi8('"'));
+		__m128i angles = _mm_cmpeq_epi8(_mm_or_si128(bytes, _mm_set1_epi8(2)), _mm_set1_epi8('>'));
+		// `&` and `'` differ only in bit 0.
+		__m128i others = _mm_cmpeq_epi8(_mm_or_si128(bytes, _mm_set1_epi8(1)), _mm_set1_epi8('\''));
+		unsigned mask = (unsigned)_mm_movemask_epi8(_mm_or_si128(quotes, _mm_or_si128(angles, others)));
+		if (mask) return i + __builtin_ctz(mask);
+	}
+#endif
+	for (; i < n; i++) {
+		unsigned char c = (unsigned char)p[i];
+		if (c == '"' || c == '&' || c == '\'' || ANGLE_P(c)) break;
+	}
+	return i;
+}
+
+// Append the same text as buffer << Phlex::Escape.html_escape(text).
+// As in ERB, each byte expands to at most six bytes (&quot;). ALLOCV keeps
+// short results on the stack and lets Ruby manage larger allocations.
+static VALUE native_append_text(VALUE self, VALUE buffer, VALUE text) {
+	if (!plain_string_p(buffer) || !plain_string_p(text) ||
+			ENCODING_GET(buffer) != utf8_index ||
+			(ENCODING_GET(text) != utf8_index && rb_enc_str_coderange(text) != ENC_CODERANGE_7BIT) ||
+			RSTRING_LEN(text) >= LONG_MAX / 6) {
+		VALUE escape = rb_const_get(rb_const_get(rb_cObject, id_Phlex), id_Escape);
+		VALUE escaped = rb_funcallv_public(escape, id_html_escape, 1, &text);
+		return rb_funcallv_public(buffer, id_append, 1, &escaped);
+	}
+
+	long n = RSTRING_LEN(text);
+	long i = text_index(RSTRING_PTR(text), n);
+	if (i == n) return rb_str_append(buffer, text);
+
+	VALUE tmp;
+	char *escaped = ALLOCV_N(char, tmp, i + (n - i) * 6);
+	const char *p = RSTRING_PTR(text);
+	copy(escaped, p, i);
+	char *out = escaped + i;
+
+	while (i < n) {
+		switch (p[i]) {
+			case '"': memcpy(out, "&quot;", 6); out += 6; break;
+			case '&': memcpy(out, "&amp;", 5); out += 5; break;
+			case '\'': memcpy(out, "&#39;", 5); out += 5; break;
+			case '<': memcpy(out, "&lt;", 4); out += 4; break;
+			case '>': memcpy(out, "&gt;", 4); out += 4; break;
+			default: {
+				long run = 1 + text_index(p + i + 1, n - i - 1);
+				copy(out, p + i, run);
+				out += run;
+				i += run;
+				continue;
+			}
+		}
+		i++;
+	}
+
+	rb_enc_str_buf_cat(buffer, escaped, out - escaped, rb_utf8_encoding());
+	ALLOCV_END(tmp);
+	return buffer;
+}
+
 void Init_phlex_native(void) {
 	rb_ext_ractor_safe(true);
 
@@ -980,6 +1059,9 @@ void Init_phlex_native(void) {
 	id_unsafe_reference_p = rb_intern("unsafe_reference?");
 	id_unsafe_reference_list_p = rb_intern("unsafe_reference_list?");
 	id_Phlex = rb_intern("Phlex");
+	id_Escape = rb_intern("Escape");
+	id_html_escape = rb_intern("html_escape");
+	id_append = rb_intern("<<");
 	id_SGML = rb_intern("SGML");
 	id_Attributes = rb_intern("Attributes");
 	id_SafeObject = rb_intern("SafeObject");
@@ -994,6 +1076,7 @@ void Init_phlex_native(void) {
 	rb_gc_register_mark_object(empty_string);
 
 	VALUE mNative = rb_define_module_under(rb_define_module("Phlex"), "Native");
+	rb_define_singleton_method(mNative, "append_text", native_append_text, 2);
 	rb_define_singleton_method(mNative, "escape_value", native_escape_value, 1);
 
 	// Prepended to Phlex::SGML::Attributes' singleton class.

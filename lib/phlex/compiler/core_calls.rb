@@ -60,7 +60,7 @@ module Phlex::Compiler::CoreCalls
 	HELPERS = {
 		Phlex::Compiler.singleton_class => %i[keywords escape_value symbol_value kit_constant_error? yield_component nested_attributes],
 		Phlex::SGML::Attributes.singleton_class => %i[attribute reference_attribute generate_attributes],
-		**(defined?(Phlex::Native) ? { Phlex::Native.singleton_class => %i[escape_value] } : {}),
+		**(defined?(Phlex::Native) ? { Phlex::Native.singleton_class => %i[escape_value append_text] } : {}),
 	}.freeze
 
 	PHLEX_PATH = "#{File.dirname(__dir__)}/"

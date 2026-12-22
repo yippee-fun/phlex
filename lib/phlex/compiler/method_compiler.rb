@@ -454,10 +454,10 @@ module Phlex::Compiler
 
 			elsif_chain(
 				[call(constant("Phlex::SGML::SafeObject"), :===, content), call(read(state_local), :append, call(content, :to_s))],
-				[call(constant("String"), :===, content), call(buffer, :<<, escaped(content))],
-				[call(constant("Symbol"), :===, content), call(buffer, :<<, escaped(call(content, :name)))],
+				[call(constant("String"), :===, content), append_text(buffer, content)],
+				[call(constant("Symbol"), :===, content), append_text(buffer, call(content, :name))],
 				[call(Refract::NilNode.new, :===, content), Refract::NilNode.new],
-				otherwise: if_node(write(formatted, call(nil, :format_object, content)), [call(buffer, :<<, escaped(read(formatted)))])
+				otherwise: if_node(write(formatted, call(nil, :format_object, content)), [append_text(buffer, read(formatted))])
 			)
 		end
 
@@ -1544,6 +1544,12 @@ module Phlex::Compiler
 		private def keep_call(node, because)
 			@diagnostics.report(node, "#{node.name} keeps its call because #{because}")
 			nil
+		end
+
+		private def append_text(buffer, text)
+			return call(constant("Phlex::Native"), :append_text, buffer, text) if defined?(Phlex::Native)
+
+			call(buffer, :<<, escaped(text))
 		end
 
 		private def escaped(node)

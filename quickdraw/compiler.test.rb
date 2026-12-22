@@ -17,6 +17,8 @@ class CompilerTest < Quickdraw::Test
 	# Escaping goes through the C extension where it's loaded, so its calls are
 	# spelled out as the Ruby they stand for, to compare either with one snapshot.
 	def without_native_escaping(source)
+		source = source.gsub(/::Phlex::Native\.append_text\((\w+(?:\.buffer)?), ([\w.@]+)\)/, '\1.<<(::Phlex::Escape.html_escape(\2))')
+
 		source.gsub(/^(\t*)(.*)::Phlex::Native\.escape_value\((\w+)\)(.*)$/) do
 			indent, before, value, after = $1, $2, $3, $4
 

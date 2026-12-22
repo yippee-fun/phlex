@@ -136,7 +136,7 @@ jobs:
           PHLEX_NATIVE_STRESS: "true"
           PHLEX_NATIVE_SANITIZE: "true"
           ASAN_OPTIONS: "detect_leaks=0"
-        run: bundle exec qd ./quickdraw/native/attributes.test.rb
+        run: bundle exec qd ./quickdraw/native/attributes.test.rb ./quickdraw/native/text.test.rb
 
   # Installs the built gem the way users do, checking the C extension is built only where it can be.
   install:
