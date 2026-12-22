@@ -69,6 +69,16 @@ class NativeTextTest < Quickdraw::Test
 		end
 	end
 
+	test "appends an element's value unless Ruby decides how it's output" do
+		buffer = +"x"
+
+		assert_equal [nil, "<é>", :"a_&"].map { |value| Phlex::Native.append_content(buffer, value) }, [true, true, true]
+		assert_equal buffer, "x&lt;é&gt;a_&amp;"
+
+		assert_equal [1, 1.5, true, false, [], Class.new(String).new("a"), Phlex::SGML::SafeValue.new("a"), Object.new].map { |value| Phlex::Native.append_content(buffer, value) }.uniq, [false]
+		assert_equal buffer, "x&lt;é&gt;a_&amp;"
+	end
+
 	fuzz "appends generated text as ERB does", Quickdraw::Generators.one_of(AttributeGenerators::TEXT, AttributeGenerators::ENCODED_TEXT), cases: 1_000 do |text|
 		assert_equal NativeTextTest.compare(text), nil
 	end

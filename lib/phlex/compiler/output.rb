@@ -23,9 +23,9 @@ module Phlex::Compiler::Output
 	# opening tag if serialisation exits early.
 	Guard = Data.define(:statements, :closing)
 
-	# An opening tag's attributes: the arguments that append them all in one
-	# native call, and the parts that append them when it declines.
-	Attributes = Data.define(:arguments, :parts)
+	# An opening tag's attributes, appended by one native call. When it declines,
+	# having appended nothing, the prelude runs and the parts are appended.
+	Attributes = Data.define(:arguments, :prelude, :parts)
 
 	# Stands in for a statement in the method's tree until it's emitted.
 	module Statement

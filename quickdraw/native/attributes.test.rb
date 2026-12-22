@@ -183,6 +183,43 @@ class NativeAttributesTest < Quickdraw::Test
 		{ method_name: :fetch, args: [attributes], ruby:, native: } unless ruby == native
 	end
 
+	APPENDED_NAMES = { id: 0, class: 0, title: 0, href: 1, src: 1, values: 2, data: 3, style: 4 }.freeze
+
+	# Appends the pairs as compiled code does, then compares with Ruby's serialiser.
+	# When it declines, the buffer must be exactly as it was.
+	def self.compare_append(prefix, explicit, splat = nil)
+		buffer = prefix.dup
+		buffer.ascii_only?
+		before = outcome { buffer.dup }
+
+		arguments = explicit.flat_map { |key, value| [APPENDED_NAMES.fetch(key), key.name, value] }
+		arguments.push(6, nil, splat) unless splat.nil?
+
+		native = begin
+			Phlex::Native.append_attributes(buffer, "<é", *arguments, ">")
+		rescue Exception => e
+			e
+		end
+
+		if native == true
+			expected = outcome { prefix.dup << "<é" << Attributes.instance_method(:generate_attributes).bind_call(Attributes, { **explicit, **splat }) << ">" }
+			actual = outcome { buffer }
+		else
+			expected = before
+			actual = outcome { buffer }
+		end
+
+		{ prefix:, explicit:, splat:, native:, expected:, actual: } unless expected == actual
+	end
+
+	def self.random_append(rng)
+		prefix = ["", "é", "\xFF", "x" * rng.rand(200), "é" * 2_000, "x".b, "\xFF".b, "x".encode("UTF-16LE"), StringSubclass.new("x")].sample(random: rng)
+		explicit = APPENDED_NAMES.keys.sample(rng.rand(4), random: rng).to_h { |key| [key, random_value(rng, 1)] }
+		splat = [nil, random_hash(rng), SCALARS.sample(random: rng), APPENDED_NAMES.keys.sample(2, random: rng).to_h { |key| [key, SCALARS.sample(random: rng)] }].sample(random: rng)
+
+		compare_append(prefix, explicit, splat)
+	end
+
 	test "is prepended to Phlex::SGML::Attributes" do
 		assert_equal Attributes.singleton_class.ancestors.first, Phlex::Native::Attributes
 	end
@@ -403,6 +440,67 @@ class NativeAttributesTest < Quickdraw::Test
 		assert_equal mismatches.first(3), []
 	end
 
+	test "appends attributes as Ruby does, or leaves the buffer as it was" do
+		rng = Random.new(Integer(ENV.fetch("PHLEX_NATIVE_SEED", 0)))
+		mismatches = Array.new(Integer(ENV.fetch("PHLEX_NATIVE_ITERATIONS", 20_000))) { NativeAttributesTest.random_append(rng) }
+
+		assert_equal mismatches.compact.first(3), []
+	end
+
+	test "appends common attributes" do
+		buffer = +""
+		attributes = { class: ["a", :b_c], aria: { x_y: 1 }, disabled: true, hidden: false, href: "/?a&b" }
+
+		assert_equal Phlex::Native.append_attributes(buffer, "<a", 0, "id", :post_1, 4, "style", { z_index: 2 }, 3, "data", { a: 1.5 }, 5, nil, "é\"", 6, nil, attributes, ">"), true
+		assert_equal buffer, %(<a id="post-1" style="z-index: 2;" data-a="1.5"é&quot; class="a b-c" aria-x-y="1" disabled href="/?a&b">)
+	end
+
+	test "drops unsafe references when appending" do
+		buffer = +""
+
+		assert_equal Phlex::Native.append_attributes(buffer, "<a", 1, "href", "javascript:alert(1)", 2, "values", "/a;javascript:x", 3, "data", "java\tscript:x", 6, nil, { src: "javascript:x" }, ">"), true
+		assert_equal buffer, "<a>"
+	end
+
+	test "leaves the buffer as it was when a value needs Ruby" do
+		long = "x" * 10_000
+
+		[Object.new, Date.new(2020, 1, 1), Phlex::SGML::SafeValue.new("x"), [Phlex::SGML::SafeValue.new("x")], StringSubclass.new("x"), "x".encode("UTF-16LE")].each do |value|
+			buffer = +"é"
+			assert_equal Phlex::Native.append_attributes(buffer, "<a", 0, "title", long, 0, "id", value, ">"), false
+			assert_equal buffer, "é"
+			assert_equal buffer.valid_encoding?, true
+		end
+	end
+
+	test "leaves the buffer as it was when a splatted key repeats an attribute before it" do
+		[{ id: "b" }, { "id" => "b" }, { id: nil }, { title: "b", id: "b" }].each do |attributes|
+			buffer = +"x"
+			assert_equal Phlex::Native.append_attributes(buffer, "<a", 0, "id", "a", 6, nil, attributes, ">"), false
+			assert_equal buffer, "x"
+		end
+	end
+
+	test "leaves the buffer as it was when it's also a value" do
+		buffer = +"x"
+		assert_equal Phlex::Native.append_attributes(buffer, "<a", 0, "id", buffer, ">"), false
+		assert_equal Phlex::Native.append_attributes(buffer, "<a", 0, "class", ["a" * 10_000, buffer], ">"), false
+		assert_equal Phlex::Native.append_attributes(buffer, "<a", 5, nil, buffer, ">"), false
+		assert_equal buffer, "x"
+	end
+
+	test "doesn't change a String the buffer shares its contents with" do
+		original = "x" * 1_000
+		buffer = original.dup
+		assert_equal Phlex::Native.append_attributes(buffer, "<a", 0, "id", "y", ">"), true
+		assert_equal original, "x" * 1_000
+		assert_equal buffer, %(#{original}<a id="y">)
+	end
+
+	test "raises when appending to a frozen buffer" do
+		assert_raises(FrozenError) { Phlex::Native.append_attributes("frozen", "<a", 0, "id", "a", ">") }
+	end
+
 	# Slow, so CI runs it in its own job, with the extension built under sanitizers.
 	# GC settings are process-wide, so it runs in a fork to keep other tests out of it.
 	if ENV["PHLEX_NATIVE_STRESS"] == "true"
@@ -420,9 +518,11 @@ class NativeAttributesTest < Quickdraw::Test
 					attributes = NativeAttributesTest.random_hash(rng)
 					mismatches << NativeAttributesTest.compare_fetch(attributes)
 					mismatches << NativeAttributesTest.compare(:attribute, :style, "style", attributes)
+					mismatches << NativeAttributesTest.random_append(rng)
 				end
 
 				GC.stress = true
+				10.times { mismatches << NativeAttributesTest.random_append(rng) }
 				30.times { mismatches << NativeAttributesTest.compare_fetch(NativeAttributesTest.random_hash(rng)) }
 				GC.stress = false
 

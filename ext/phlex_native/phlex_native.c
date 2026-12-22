@@ -45,6 +45,10 @@ typedef struct {
 	int depth;
 	// Whether everything written so far was 7-bit, so the result's coderange is known.
 	int ascii_only;
+	// Whether it's written straight after what the caller's String already
+	// holds, up to `start`, rather than to a String nothing else can see.
+	int shared;
+	long start;
 	char prefix[PREFIX_CAPACITY];
 } output_t;
 
@@ -70,6 +74,7 @@ static void output_init(output_t *o, VALUE receiver, long capacity) {
 	o->capacity = (long)rb_str_capacity(o->string);
 	o->depth = 0;
 	o->ascii_only = 1;
+	o->shared = 0;
 }
 
 // Appending the result reads its coderange, which would mean scanning it again unless it's set here.
@@ -90,6 +95,13 @@ static void reserve(output_t *o, long n) {
 	rb_str_modify_expand(o->string, (o->length > n && o->length <= LONG_MAX / 2) ? o->length : n);
 	o->ptr = RSTRING_PTR(o->string);
 	o->capacity = (long)rb_str_capacity(o->string);
+
+	if (o->shared) {
+		// Anything that raises from here must leave the String as it was.
+		char first = o->ptr[o->start];
+		rb_str_set_len(o->string, o->start);
+		o->ptr[o->start] = first;
+	}
 }
 
 // memcpy, without a call for the short names and values attributes mostly have.
@@ -289,6 +301,8 @@ static void put_value(output_t *o, const char *p, long n, int dasherize) {
 // or changing the buffer's encoding. Every String whose bytes are written is
 // checked here first, so it also tracks whether the output is still 7-bit.
 static inline int compatible_string(output_t *o, VALUE s) {
+	// Growing the output would move the bytes while they're being read.
+	if (s == o->string) return 0;
 	int index = ENCODING_GET(s);
 	int coderange = rb_enc_str_coderange(s);
 	if (coderange == ENC_CODERANGE_7BIT) return index == utf8_index || index == usascii_index || rb_enc_asciicompat(rb_enc_from_index(index));
@@ -373,6 +387,8 @@ static inline int safe_value_p(VALUE v) {
 
 static int put_scalar(output_t *o, VALUE v) {
 	if (safe_value_p(v)) {
+		// Only a String nothing else can see is written while Ruby code of the app's could run.
+		if (o->shared) return 0;
 		VALUE s = rb_funcall(v, id_to_s, 0);
 		if (!plain_string_p(s) || !compatible_string(o, s)) return 0;
 		put_value(o, RSTRING_PTR(s), RSTRING_LEN(s), 0);
@@ -706,6 +722,7 @@ static int put_style_array(output_t *o, VALUE declarations, long start) {
 			if (RSTRING_LEN(declaration) == 0) continue;
 			put_declaration(o, declaration, start);
 		} else if (safe_value_p(declaration)) {
+			if (o->shared) return 0;
 			VALUE value = rb_funcall(declaration, id_to_s, 0);
 			if (!plain_string_p(value) || !compatible_string(o, value)) return 0;
 			put_declaration(o, value, start);
@@ -814,6 +831,27 @@ static int put_attribute(output_t *o, VALUE k, const char *name, long name_lengt
 	return 1;
 }
 
+#define STACK_NAME_CAPACITY 256
+
+// The name a top-level key is written as, or 0 if Ruby needs to decide. It's
+// copied out of a String key so it can't move while the value is written.
+static inline int top_level_name(output_t *o, VALUE k, char *stack_name, const char **name, long *n, name_checks_t *checks) {
+	const cached_name_t *cached = STATIC_SYM_P(k) ? cached_name(k) : NULL;
+
+	if (cached) {
+		*name = cached->name;
+		*n = cached->length;
+		*checks = cached->checks;
+		return 1;
+	}
+
+	const char *p;
+	int dasherize;
+	if (!key_bytes(o, k, &p, n, &dasherize) || *n > STACK_NAME_CAPACITY) return 0;
+	*name = stack_name;
+	return check_name(k, p, *n, dasherize, stack_name, checks);
+}
+
 static int top_level_each(VALUE k, VALUE v, VALUE arg) {
 	nested_t *top = (nested_t *)arg;
 	output_t *o = top->output;
@@ -822,21 +860,8 @@ static int top_level_each(VALUE k, VALUE v, VALUE arg) {
 	const char *name;
 	long n;
 	name_checks_t checks;
-	// The name is copied out of a String key so it can't move while the value is written.
-	char stack_name[256];
-	const cached_name_t *cached = STATIC_SYM_P(k) ? cached_name(k) : NULL;
-
-	if (cached) {
-		name = cached->name;
-		n = cached->length;
-		checks = cached->checks;
-	} else {
-		const char *p;
-		int dasherize;
-		if (!key_bytes(o, k, &p, &n, &dasherize) || n > (long)sizeof stack_name) goto fallback;
-		if (!check_name(k, p, n, dasherize, stack_name, &checks)) goto fallback;
-		name = stack_name;
-	}
+	char stack_name[STACK_NAME_CAPACITY];
+	if (!top_level_name(o, k, stack_name, &name, &n, &checks)) goto fallback;
 
 	if (checks.ruby) goto fallback;
 	// Safe values may use event handler and other unsafe attribute names.
@@ -1092,97 +1117,131 @@ static VALUE native_append_text(VALUE self, VALUE buffer, VALUE text) {
 	return buffer;
 }
 
-// Phlex::Native.append_attributes(buffer, *parts): Strings are appended as
-// they are, and an Integer is followed by an attribute's name and value.
-// Returns false, having appended nothing, if Ruby needs to serialise a value.
-#define ATTRIBUTE 0
-#define ATTRIBUTE_STYLE 3
-#define ATTRIBUTE_TEXT 4
-#define ATTRIBUTE_SPLAT 5
+// How append_attributes writes the value after each of these, matching
+// MethodCompiler::NATIVE_KINDS. The rest are the kinds of reference above.
+#define KIND_ATTRIBUTE NOT_REFERENCE
+#define KIND_STYLE 4
+#define KIND_TEXT 5
+#define KIND_SPLAT 6
 
-typedef struct { VALUE *argv; int argc; } explicit_t;
+typedef struct {
+	output_t *output;
+	int argc;
+	VALUE *argv;
+	int repeated;
+} explicit_t;
 
-// Whether a splatted key could be one of the attributes before it, compared by name.
+// Whether a splatted key could replace one of the attributes before it.
 static int splatted_key_each(VALUE k, VALUE v, VALUE arg) {
 	explicit_t *explicit = (explicit_t *)arg;
-	if (!STATIC_SYM_P(k)) { explicit->argc = -1; return ST_STOP; }
-	const cached_name_t *cached = cached_name(k);
-	if (!cached) { explicit->argc = -1; return ST_STOP; }
-	for (int i = 1; i < explicit->argc; i++) {
+	const char *name;
+	long n;
+	name_checks_t checks;
+	char stack_name[STACK_NAME_CAPACITY];
+	if (!top_level_name(explicit->output, k, stack_name, &name, &n, &checks)) goto repeated;
+
+	for (int i = 0; i < explicit->argc; i++) {
 		if (!FIXNUM_P(explicit->argv[i])) continue;
-		VALUE name = explicit->argv[i + 1];
+		VALUE earlier = explicit->argv[i + 1];
 		i += 2;
-		if (NIL_P(name)) continue;
-		if (RSTRING_LEN(name) == cached->length && memcmp(RSTRING_PTR(name), cached->name, cached->length) == 0) { explicit->argc = -1; return ST_STOP; }
+		if (RB_TYPE_P(earlier, T_STRING) && RSTRING_LEN(earlier) == n && memcmp(RSTRING_PTR(earlier), name, n) == 0) goto repeated;
 	}
 	return ST_CONTINUE;
+
+repeated:
+	explicit->repeated = 1;
+	return ST_STOP;
 }
 
+static int put_argument(output_t *o, int kind, VALUE name, VALUE v) {
+	if (kind == KIND_TEXT) {
+		if (!plain_string_p(v) || !compatible_string(o, v)) return 0;
+		put_value(o, RSTRING_PTR(v), RSTRING_LEN(v), 0);
+		return 1;
+	}
+
+	if (kind == DATA_REFERENCE) kind = plain_hash_p(v) ? KIND_ATTRIBUTE : REFERENCE;
+	if (!RTEST(v)) return 1;
+	if (!plain_string_p(name) || !compatible_string(o, name)) return 0;
+
+	VALUE k = Qnil;
+	if (kind == KIND_STYLE) {
+		k = sym_style;
+		kind = NOT_REFERENCE;
+	}
+	return put_attribute(o, k, RSTRING_PTR(name), RSTRING_LEN(name), v, kind);
+}
+
+// Phlex::Native.append_attributes(buffer, *parts)
+//
+// Strings are appended as they are. An Integer is the kind of the value two
+// after it, with the attribute's name between them. Returns false, having
+// appended nothing, when Ruby needs to serialise any of it.
 static VALUE native_append_attributes(int argc, VALUE *argv, VALUE self) {
 	rb_check_arity(argc, 1, UNLIMITED_ARGUMENTS);
 	VALUE buffer = argv[0];
 	if (NIL_P(attributes_module) || !plain_string_p(buffer) || ENCODING_GET(buffer) != utf8_index) return Qfalse;
 
 	int coderange = ENC_CODERANGE(buffer);
-	long before = RSTRING_LEN(buffer);
+	rb_str_modify(buffer);
 
 	output_t o;
 	o.receiver = attributes_module;
 	o.string = buffer;
-	rb_str_modify(buffer);
 	o.ptr = RSTRING_PTR(buffer);
-	o.length = before;
+	o.start = o.length = RSTRING_LEN(buffer);
 	o.capacity = (long)rb_str_capacity(buffer);
 	o.depth = 0;
 	o.ascii_only = 1;
+	o.shared = 1;
 
-	for (int i = 1; i < argc; i++) {
+	int appended = 1;
+
+	for (int i = 1; appended && i < argc; i++) {
 		VALUE part = argv[i];
+
 		if (!FIXNUM_P(part)) {
-			if (!plain_string_p(part) || !compatible_string(&o, part)) goto fallback;
-			put(&o, RSTRING_PTR(part), RSTRING_LEN(part));
+			appended = plain_string_p(part) && compatible_string(&o, part);
+			if (appended) put(&o, RSTRING_PTR(part), RSTRING_LEN(part));
 			continue;
 		}
+
+		if (argc - i < 3) rb_raise(rb_eArgError, "expected a name and a value after each kind");
+		VALUE name = argv[i + 1], v = argv[i + 2];
 		int kind = FIX2INT(part);
-		VALUE name = argv[++i], v = argv[++i];
-		if (kind == ATTRIBUTE_TEXT) {
-			if (!plain_string_p(v) || !compatible_string(&o, v)) goto fallback;
-			put_value(&o, RSTRING_PTR(v), RSTRING_LEN(v), 0);
-			continue;
+
+		if (kind == KIND_SPLAT) {
+			appended = plain_hash_p(v);
+			if (appended && RHASH_SIZE(v) > 0) {
+				explicit_t explicit = { &o, i - 1, argv + 1, 0 };
+				rb_hash_foreach(v, splatted_key_each, (VALUE)&explicit);
+				nested_t top = { &o, 0, explicit.repeated, 0, 0 };
+				if (!top.fallback) rb_hash_foreach(v, top_level_each, (VALUE)&top);
+				appended = !top.fallback;
+			}
+		} else {
+			appended = put_argument(&o, kind, name, v);
 		}
-		if (kind == ATTRIBUTE_SPLAT) {
-			if (!plain_hash_p(v)) goto fallback;
-			if (RHASH_SIZE(v) == 0) continue;
-			explicit_t explicit = { argv, i - 2 };
-			rb_hash_foreach(v, splatted_key_each, (VALUE)&explicit);
-			if (explicit.argc < 0) goto fallback;
-			nested_t top = { &o, 0, 0, 0, 0 };
-			rb_hash_foreach(v, top_level_each, (VALUE)&top);
-			if (top.fallback) goto fallback;
-			continue;
-		}
-		if (!RTEST(v)) continue;
-		if (kind == ATTRIBUTE && v != Qtrue && !SYMBOL_P(v) && !plain_string_p(v) && !FIXNUM_P(v) && !plain_array_p(v) && !RB_FLOAT_TYPE_P(v)) goto fallback;
-		if (!compatible_string(&o, name)) goto fallback;
-		if (!put_attribute(&o, kind == ATTRIBUTE_STYLE ? sym_style : Qnil, RSTRING_PTR(name), RSTRING_LEN(name), v, kind == ATTRIBUTE_STYLE ? 0 : kind)) goto fallback;
+		i += 2;
 	}
 
-	rb_str_set_len(buffer, o.length);
-	if (coderange == ENC_CODERANGE_7BIT || coderange == ENC_CODERANGE_VALID) ENC_CODERANGE_SET(buffer, o.ascii_only ? coderange : ENC_CODERANGE_VALID);
-	else ENC_CODERANGE_CLEAR(buffer);
-	return Qtrue;
+	rb_str_set_len(buffer, appended ? o.length : o.start);
+	if (!appended) ENC_CODERANGE_SET(buffer, coderange);
+	else if (coderange != ENC_CODERANGE_7BIT && coderange != ENC_CODERANGE_VALID) ENC_CODERANGE_CLEAR(buffer);
+	else ENC_CODERANGE_SET(buffer, o.ascii_only ? coderange : ENC_CODERANGE_VALID);
 
-fallback:
-	rb_str_set_len(buffer, before);
-	ENC_CODERANGE_SET(buffer, coderange);
-	return Qfalse;
+	RB_GC_GUARD(buffer);
+	return appended ? Qtrue : Qfalse;
 }
 
-// Phlex::Native.append_content(buffer, content): true if it was handled.
+// Phlex::Native.append_content(buffer, content): an element's value, or false
+// if Ruby needs to decide how it's output.
 static VALUE native_append_content(VALUE self, VALUE buffer, VALUE content) {
 	if (NIL_P(content)) return Qtrue;
+
 	if (SYMBOL_P(content)) content = rb_sym2str(content);
 	else if (!plain_string_p(content)) return Qfalse;
+
 	native_append_text(self, buffer, content);
 	return Qtrue;
 }

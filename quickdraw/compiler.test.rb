@@ -11,12 +11,19 @@ class CompilerTest < Quickdraw::Test
 	def compile(source)
 		node = Refract::Converter.new.visit(Prism.parse(source).value).statements.body.first
 		compiled = Phlex::Compiler::MethodCompiler.new(Phlex::Compiler::Environment.new(COMPONENT), "/components/test.rb").compile(node)
-		compiled && "#{without_native_escaping(Refract::Formatter.new.format_node(compiled).source)}\n"
+		compiled && "#{without_native_calls(Refract::Formatter.new.format_node(compiled).source)}\n"
 	end
 
-	# Escaping goes through the C extension where it's loaded, so its calls are
-	# spelled out as the Ruby they stand for, to compare either with one snapshot.
-	def without_native_escaping(source)
+	def native_calls(source)
+		node = Refract::Converter.new.visit(Prism.parse(source).value).statements.body.first
+		compiled = Phlex::Compiler::MethodCompiler.new(Phlex::Compiler::Environment.new(COMPONENT), "/components/test.rb").compile(node)
+		Refract::Formatter.new.format_node(compiled).source.scan(/::Phlex::Native\.append_(?:attributes|content)\(.*\)$/)
+	end
+
+	# Output goes through the C extension where it's loaded, so its calls are
+	# replaced by the Ruby they stand for, to compare either with one snapshot.
+	def without_native_calls(source)
+		source = without_native_fallbacks(source)
 		source = source.gsub(/::Phlex::Native\.append_text\((\w+(?:\.buffer)?), ([\w.@]+)\)/, '\1.<<(::Phlex::Escape.html_escape(\2))')
 
 		source.gsub(/^(\t*)(.*)::Phlex::Native\.escape_value\((\w+)\)(.*)$/) do
@@ -29,6 +36,37 @@ class CompilerTest < Quickdraw::Test
 				"#{indent}\t#{value}",
 				"#{indent}end)#{after}",
 			].join("\n")
+		end
+	end
+
+	def without_native_fallbacks(source)
+		fallback = /^(\t*)unless ::Phlex::Native\.append_(?:attributes|content)\((?:.*\n)*?.*\)\n((?:\1\t.*\n|\n)*)\1end\n/
+		source = source.gsub(fallback) { $2.gsub(/^\t/, "") } while source.match?(fallback)
+		source
+	end
+
+	if defined?(Phlex::Native)
+		test "an opening tag is appended by one native call, with the text around it" do
+			assert_equal native_calls(<<~'RUBY'), [
+				def a
+					a(href: @url, title: @title, data: { id: @id }) { @name }
+				end
+			RUBY
+				%{::Phlex::Native.append_attributes(__phlex_state__.buffer, "<a", 1, "href", __phlex_value_1__, 0, "title", __phlex_value_2__, 0, "data-id", __phlex_value_3__, ">")},
+				%{::Phlex::Native.append_content(__phlex_state__.buffer, @name)},
+			]
+		end
+
+		if Phlex::Compiler::MethodCompiler::SPLATS_IN_LITERALS
+			test "attributes ahead of a splat are appended without building their Hash" do
+				assert_equal native_calls(<<~'RUBY'), [
+					def a
+						div(class: @class, style: @style, **@attributes)
+					end
+				RUBY
+					%{::Phlex::Native.append_attributes(__phlex_state__.buffer, "<div", 0, "class", __phlex_value_3__, 4, "style", __phlex_value_4__, 6, nil, __phlex_value_5__, "></div>")},
+				]
+			end
 		end
 	end
 

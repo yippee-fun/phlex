@@ -150,8 +150,10 @@ class Phlex::Compiler::Emitter < Refract::MutationVisitor
 	# Each part is appended in its own `<<` so that if one raises, everything
 	# before it has already reached the buffer, as at runtime. The whole
 	# statement evaluates to nil, like the element methods it replaces.
+	# Attributes that aren't rendered are still collected, which can raise.
 	private def append(parts)
-		parenthesized([if_node(should_render, appends(parts, buffer)), Refract::NilNode.new])
+		collected = parts.grep(Output::Attributes).flat_map(&:prelude)
+		parenthesized([if_node(should_render, appends(parts, buffer), else_body: (collected unless collected.empty?)), Refract::NilNode.new])
 	end
 
 	# The guard runs after the tag name and before any attributes. Flush the
@@ -169,11 +171,7 @@ class Phlex::Compiler::Emitter < Refract::MutationVisitor
 				after = adjacent_text(pending)
 				body << chain(run, receiver) unless run.empty?
 				run = []
-				slow = [before && Output::Literal.new(before), *part.parts, after && Output::Literal.new(after)].compact
-				body << unless_node(
-					call(constant("Phlex::Native"), :append_attributes, receiver, *native_arguments([before && string(before), *part.arguments, after && string(after)].compact)),
-					appends(slow, receiver)
-				)
+				body << native_attributes(part, receiver, before, after)
 			in Output::Guard
 				done = @locals.fresh(:done)
 				guards << write(done, Refract::FalseNode.new)
@@ -229,14 +227,15 @@ class Phlex::Compiler::Emitter < Refract::MutationVisitor
 		end
 	end
 
-	private def native_arguments(arguments)
-		arguments.each_with_object([]) do |argument, fused|
-			if Refract::StringNode === argument && Refract::StringNode === fused.last && !(Refract::StringNode === fused[-2] || Refract::IntegerNode === fused[-2])
-				fused[-1] = string(fused.last.unescaped + argument.unescaped)
-			else
-				fused << argument
-			end
-		end
+	private def native_attributes(part, receiver, before, after)
+		before &&= Output::Literal.new(before)
+		after &&= Output::Literal.new(after)
+		arguments = fuse([before, *part.arguments, after].compact).map { |argument| (Output::Literal === argument) ? string(argument.text) : argument }
+
+		unless_node(
+			call(constant("Phlex::Native"), :append_attributes, receiver, *arguments),
+			[*part.prelude, *appends([before, *part.parts, after].compact, receiver)]
+		)
 	end
 
 	private def chain(parts, receiver)
