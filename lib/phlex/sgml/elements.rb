@@ -18,28 +18,28 @@ module Phlex::SGML::Elements
 	}.freeze
 
 	def self.normalize_img_attributes(attributes)
-		if Array === (srcset_attribute = attributes[:srcset])
-			attributes[:srcset] = Phlex::SGML::Attributes.generate_nested_tokens(srcset_attribute, ", ", ",", "%2C")
+		if Array === (srcset_attribute = attributes[:srcset]) || Set === srcset_attribute
+			attributes[:srcset] = Phlex::SGML::Attributes.generate_nested_tokens(srcset_attribute.to_a, ", ", ",", "%2C")
 		end
 
 		attributes
 	end
 
 	def self.normalize_link_attributes(attributes)
-		if Array === (media_attribute = attributes[:media])
-			attributes[:media] = Phlex::SGML::Attributes.generate_nested_tokens(media_attribute, ", ", ",", "%2C")
+		if Array === (media_attribute = attributes[:media]) || Set === media_attribute
+			attributes[:media] = Phlex::SGML::Attributes.generate_nested_tokens(media_attribute.to_a, ", ", ",", "%2C")
 		end
 
-		if Array === (sizes_attribute = attributes[:sizes])
-			attributes[:sizes] = Phlex::SGML::Attributes.generate_nested_tokens(sizes_attribute, ", ", ",", "%2C")
+		if Array === (sizes_attribute = attributes[:sizes]) || Set === sizes_attribute
+			attributes[:sizes] = Phlex::SGML::Attributes.generate_nested_tokens(sizes_attribute.to_a, ", ", ",", "%2C")
 		end
 
-		if Array === (imagesrcset_attribute = attributes[:imagesrcset])
+		if Array === (imagesrcset_attribute = attributes[:imagesrcset]) || Set === imagesrcset_attribute
 			rel_attribute = attributes[:rel] || attributes["rel"]
 			as_attribute = attributes[:as] || attributes["as"]
 
 			if ("preload" == rel_attribute || :preload == rel_attribute) && ("image" == as_attribute || :image == as_attribute)
-				attributes[:imagesrcset] = Phlex::SGML::Attributes.generate_nested_tokens(imagesrcset_attribute, ", ", ",", "%2C")
+				attributes[:imagesrcset] = Phlex::SGML::Attributes.generate_nested_tokens(imagesrcset_attribute.to_a, ", ", ",", "%2C")
 			end
 		end
 
@@ -47,11 +47,11 @@ module Phlex::SGML::Elements
 	end
 
 	def self.normalize_input_attributes(attributes)
-		if Array === (accept_attribute = attributes[:accept])
+		if Array === (accept_attribute = attributes[:accept]) || Set === accept_attribute
 			type_attribute = attributes[:type] || attributes["type"]
 
 			if "file" == type_attribute || :file == type_attribute
-				attributes[:accept] = Phlex::SGML::Attributes.generate_nested_tokens(accept_attribute, ", ", ",", "%2C")
+				attributes[:accept] = Phlex::SGML::Attributes.generate_nested_tokens(accept_attribute.to_a, ", ", ",", "%2C")
 			end
 		end
 
