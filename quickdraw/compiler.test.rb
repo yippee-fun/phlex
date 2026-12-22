@@ -11,7 +11,23 @@ class CompilerTest < Quickdraw::Test
 	def compile(source)
 		node = Refract::Converter.new.visit(Prism.parse(source).value).statements.body.first
 		compiled = Phlex::Compiler::MethodCompiler.new(Phlex::Compiler::Environment.new(COMPONENT), "/components/test.rb").compile(node)
-		compiled && "#{Refract::Formatter.new.format_node(compiled).source}\n"
+		compiled && "#{without_native_escaping(Refract::Formatter.new.format_node(compiled).source)}\n"
+	end
+
+	# Escaping goes through the C extension where it's loaded, so its calls are
+	# spelled out as the Ruby they stand for, to compare either with one snapshot.
+	def without_native_escaping(source)
+		source.gsub(/^(\t*)(.*)::Phlex::Native\.escape_value\((\w+)\)(.*)$/) do
+			indent, before, value, after = $1, $2, $3, $4
+
+			[
+				%{#{indent}#{before}(if ((#{value}.include?('"') || #{value}.include?("<")) || #{value}.include?(">"))},
+				"#{indent}\t::Phlex::Compiler.escape_value(#{value})",
+				"#{indent}else",
+				"#{indent}\t#{value}",
+				"#{indent}end)#{after}",
+			].join("\n")
+		end
 	end
 
 	test "static elements fuse into one append" do
@@ -862,8 +878,13 @@ class CompilerTest < Quickdraw::Test
 		compiled = Phlex::Compiler::MethodCompiler.new(Phlex::Compiler::Environment.new(component), "/components/test.rb").compile(node)
 		source = Refract::Formatter.new.format_node(compiled).source
 
-		assert source.include?('render(::Object.const_get(:CompilerTestKit).const_get(:Card).new("Title")) {')
+		assert source.include?("::CompilerTestKit::Card")
+		assert source.include?(".new(\"Title\")) {")
 		refute source.include?("Card(")
+
+		kit.__send__(:private_constant, :Card)
+		compiled = Phlex::Compiler::MethodCompiler.new(Phlex::Compiler::Environment.new(component), "/components/test.rb").compile(node)
+		assert Refract::Formatter.new.format_node(compiled).source.include?('render(::Object.const_get(:CompilerTestKit).const_get(:Card).new("Title")) {')
 	ensure
 		Object.__send__(:remove_const, :CompilerTestKit)
 	end

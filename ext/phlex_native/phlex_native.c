@@ -27,7 +27,7 @@
 #define PREFIX_CAPACITY 1024
 #define NORMALIZED_CAPACITY 16
 
-static ID id_to_s, id_unsafe_reference_p, id_unsafe_reference_list_p, id_Phlex, id_SGML, id_Attributes, id_SafeObject, id_SafeValue;
+static ID id_to_s, id_escape_value, id_unsafe_reference_p, id_unsafe_reference_list_p, id_Phlex, id_SGML, id_Attributes, id_SafeObject, id_SafeValue;
 static VALUE sym_style, sym_id, sym_underscore;
 static VALUE empty_string;
 static int utf8_index, usascii_index;
@@ -941,10 +941,42 @@ static VALUE native_reference_attribute(int argc, VALUE *argv, VALUE self) {
 	return serialize_validated(self, argc, argv, 1);
 }
 
+// Phlex::Native.escape_value(v), as Phlex::SGML::Attributes.escape_value: the
+// String itself when there's nothing to escape.
+static VALUE native_escape_value(VALUE self, VALUE v) {
+	if (!plain_string_p(v)) goto fallback;
+	int index = ENCODING_GET(v);
+	if (index != utf8_index && index != usascii_index) goto fallback;
+
+	const char *p = RSTRING_PTR(v);
+	long n = RSTRING_LEN(v);
+	long i = special_index(p, n, 0);
+	if (i == n) return v;
+
+	// Ruby decides what escaping a broken String does.
+	int coderange = rb_enc_str_coderange(v);
+	if (coderange != ENC_CODERANGE_7BIT && coderange != ENC_CODERANGE_VALID) goto fallback;
+
+	long growth = escaped_growth(p + i, n - i);
+	if (growth > LONG_MAX - n) RAISE_TOO_BIG();
+	output_t o;
+	output_init(&o, self, n + growth);
+	put_value(&o, RSTRING_PTR(v), n, 0);
+	VALUE result = output_finish(&o);
+	ENCODING_SET_INLINED(result, index);
+	ENC_CODERANGE_SET(result, coderange);
+	RB_GC_GUARD(v);
+	return result;
+
+fallback:
+	return rb_funcall(attributes_module, id_escape_value, 1, v);
+}
+
 void Init_phlex_native(void) {
 	rb_ext_ractor_safe(true);
 
 	id_to_s = rb_intern("to_s");
+	id_escape_value = rb_intern("escape_value");
 	id_unsafe_reference_p = rb_intern("unsafe_reference?");
 	id_unsafe_reference_list_p = rb_intern("unsafe_reference_list?");
 	id_Phlex = rb_intern("Phlex");
@@ -962,6 +994,7 @@ void Init_phlex_native(void) {
 	rb_gc_register_mark_object(empty_string);
 
 	VALUE mNative = rb_define_module_under(rb_define_module("Phlex"), "Native");
+	rb_define_singleton_method(mNative, "escape_value", native_escape_value, 1);
 
 	// Prepended to Phlex::SGML::Attributes' singleton class.
 	VALUE mNativeAttributes = rb_define_module_under(mNative, "Attributes");

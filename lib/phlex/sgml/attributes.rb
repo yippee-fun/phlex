@@ -63,6 +63,11 @@ module Phlex::SGML::Attributes
 		buffer
 	end
 
+	# Escapes an attribute value that may have nothing to escape.
+	def escape_value(value)
+		(value.include?('"') || value.include?("<") || value.include?(">")) ? value.gsub(UNSAFE_VALUE_CHARS, VALUE_ESCAPES) : value
+	end
+
 	def attribute_name(k)
 		case k
 		when String then k

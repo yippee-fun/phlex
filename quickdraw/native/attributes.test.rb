@@ -479,6 +479,29 @@ class NativeAttributesTest < Quickdraw::Test
 		assert_equal mismatches.compact, []
 	end
 
+	def self.compare_escape_value(value)
+		native, ruby = [Phlex::Native, Attributes].map do |implementation|
+			escaped = implementation.escape_value(value)
+			[escaped, escaped.encoding, escaped.valid_encoding?, escaped.class, escaped.equal?(value), escaped.frozen?]
+		rescue => e
+			[e.class, e.message]
+		end
+
+		[value, native, ruby] unless native == ruby
+	end
+
+	test "escapes a value as Ruby does" do
+		values = SCALARS.grep(String) + ["", "x", "é", '"', "é\"", "a" * 40, "#{'a' * 40}<", "#{'é' * 40}>\"", '{"a":"<b>"}'].flat_map do |text|
+			[text, text.b, text.encode("UTF-16LE"), (text.dup.force_encoding("US-ASCII")), "#{text}\xFF", StringSubclass.new(text), text.dup]
+		end
+
+		assert_equal values.filter_map { |value| NativeAttributesTest.compare_escape_value(value) }, []
+	end
+
+	fuzz "escapes generated values as Ruby does", Quickdraw::Generators.one_of(AttributeGenerators::TEXT, AttributeGenerators::ENCODED_TEXT), cases: 1_000 do |value|
+		assert_equal NativeAttributesTest.compare_escape_value(value), nil
+	end
+
 	test "matches the Ruby implementation on each key and value" do
 		mismatches = []
 

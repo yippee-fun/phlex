@@ -159,6 +159,17 @@ module Phlex::Compiler
 		(name.include?('"') || name.include?("<") || name.include?(">")) ? name.gsub(Phlex::SGML::Attributes::UNSAFE_VALUE_CHARS, Phlex::SGML::Attributes::VALUE_ESCAPES) : name
 	end
 
+	# Whether reading a constant raised the exception only because it's private,
+	# rather than missing or raising as it was loaded.
+	def self.private_constant?(exception)
+		(namespace = exception.receiver) && Module === namespace && (name = exception.name) &&
+			CONST_DEFINED.bind_call(namespace, name, false) && !AUTOLOAD.bind_call(namespace, name, false) &&
+			!CONSTANTS.bind_call(namespace, false).include?(name)
+	rescue ::ArgumentError, ::NameError
+		# An exception raised without a receiver, or with a name no constant could have.
+		false
+	end
+
 	# Compiled code yields to an element's block with this when the block can't
 	# be inlined, as the element method yields to it.
 	def self.yield_component(component) = yield(component)
@@ -757,6 +768,7 @@ module Phlex::Compiler
 	# pass for another, nor a namespace hide or invent its constants.
 	NAME = Module.instance_method(:name)
 	CONST_DEFINED = Module.instance_method(:const_defined?)
+	CONSTANTS = Module.instance_method(:constants)
 	AUTOLOAD = Module.instance_method(:autoload?)
 	CONST_GET = Module.instance_method(:const_get)
 
