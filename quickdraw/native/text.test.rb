@@ -19,7 +19,7 @@ class NativeTextTest < Quickdraw::Test
 	end
 
 	test "escapes the same bytes as ERB at every position across vector boundaries" do
-		[1, 3, 7, 15, 16, 17, 31, 32, 33, 65].each do |length|
+		[*1..33, 63, 64, 65].each do |length|
 			length.times do |position|
 				%("&'<>).each_char do |char|
 					text = "a" * length
@@ -71,5 +71,34 @@ class NativeTextTest < Quickdraw::Test
 
 	fuzz "appends generated text as ERB does", Quickdraw::Generators.one_of(AttributeGenerators::TEXT, AttributeGenerators::ENCODED_TEXT), cases: 1_000 do |text|
 		assert_equal NativeTextTest.compare(text), nil
+	end
+
+	# Slow, so CI runs it in its own job, with the extension built under sanitizers.
+	# GC settings are process-wide, so it runs in a fork to keep other tests out of it.
+	if ENV["PHLEX_NATIVE_STRESS"] == "true"
+		test "matches ERB while the GC compacts and runs constantly" do
+			reader, writer = IO.pipe
+
+			pid = fork do
+				reader.close
+				mismatches = []
+				texts = ["plain", "<b>", "é&" * 3, "#{'a' * 170}<", "#{'a' * 5_000}<é>", %("&) * 2_000, "a&b".b, "é<".encode("ISO-8859-1")]
+				GC.auto_compact = true
+				GC.stress = true
+				2.times { texts.each { |text| mismatches << NativeTextTest.compare(text.dup) } }
+				GC.stress = false
+
+				writer.write(Marshal.dump(mismatches.compact.first(3).map(&:inspect)))
+				writer.close
+				exit!(0)
+			end
+
+			writer.close
+			mismatches = Marshal.load(reader.read)
+			Process.wait(pid)
+
+			assert_equal $?.exitstatus, 0
+			assert_equal mismatches, []
+		end
 	end
 end

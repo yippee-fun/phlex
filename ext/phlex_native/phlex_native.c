@@ -973,31 +973,72 @@ fallback:
 	return rb_funcall(attributes_module, id_escape_value, 1, v);
 }
 
-// Text also escapes ampersands and single quotes. Find the first byte
-// ERB would escape so unchanged strings can be appended as they are.
-static inline long text_index(const char *p, long n) {
-	long i = 0;
-#if defined(PHLEX_NEON)
+#if defined(PHLEX_SSE2)
+// The index of the first byte ERB would escape in the 16 at `p`, or 16.
+static inline long text_index_16(const char *p) {
+	__m128i bytes = _mm_loadu_si128((const __m128i *)p);
+	__m128i quotes = _mm_cmpeq_epi8(bytes, _mm_set1_epi8('"'));
+	__m128i angles = _mm_cmpeq_epi8(_mm_or_si128(bytes, _mm_set1_epi8(2)), _mm_set1_epi8('>'));
+	// `&` and `'` differ only in bit 0.
+	__m128i others = _mm_cmpeq_epi8(_mm_or_si128(bytes, _mm_set1_epi8(1)), _mm_set1_epi8('\''));
+	unsigned mask = (unsigned)_mm_movemask_epi8(_mm_or_si128(quotes, _mm_or_si128(angles, others)));
+	return mask ? __builtin_ctz(mask) : 16;
+}
+#elif defined(PHLEX_NEON)
+// The index of the first byte ERB would escape in the 16 at `p`, or 16.
+static inline long text_index_16(const char *p) {
 	// Each special byte has a different low nibble. For every other nibble
 	// the candidate has a different low nibble, so it can never match.
 	const uint8x16_t candidates = { 1, 0, '"', 0, 0, 0, '&', '\'', 0, 0, 0, 0, '<', 0, '>', 0 };
-	for (; n - i >= 16; i += 16) {
-		uint8x16_t bytes = vld1q_u8((const uint8_t *)(p + i));
-		uint8x16_t hits = vceqq_u8(bytes, vqtbl1q_u8(candidates, vandq_u8(bytes, vdupq_n_u8(15))));
-		uint64_t mask = vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(hits), 4)), 0);
-		if (mask) return i + (__builtin_ctzll(mask) >> 2);
-	}
-#elif defined(PHLEX_SSE2)
-	for (; n - i >= 16; i += 16) {
-		__m128i bytes = _mm_loadu_si128((const __m128i *)(p + i));
-		__m128i quotes = _mm_cmpeq_epi8(bytes, _mm_set1_epi8('"'));
-		__m128i angles = _mm_cmpeq_epi8(_mm_or_si128(bytes, _mm_set1_epi8(2)), _mm_set1_epi8('>'));
-		// `&` and `'` differ only in bit 0.
-		__m128i others = _mm_cmpeq_epi8(_mm_or_si128(bytes, _mm_set1_epi8(1)), _mm_set1_epi8('\''));
-		unsigned mask = (unsigned)_mm_movemask_epi8(_mm_or_si128(quotes, _mm_or_si128(angles, others)));
-		if (mask) return i + __builtin_ctz(mask);
+	uint8x16_t bytes = vld1q_u8((const uint8_t *)p);
+	uint8x16_t hits = vceqq_u8(bytes, vqtbl1q_u8(candidates, vandq_u8(bytes, vdupq_n_u8(15))));
+	uint64_t mask = vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(hits), 4)), 0);
+	return mask ? __builtin_ctzll(mask) >> 2 : 16;
+}
+#endif
+
+static inline uint64_t swar_text_64(const char *p) {
+	const uint64_t ones = 0x0101010101010101ULL;
+	uint64_t word;
+	memcpy(&word, p, 8);
+	return SWAR_HAS_ZERO(word ^ (ones * '"'), ones) | SWAR_HAS_ZERO((word | (ones * 2)) ^ (ones * '>'), ones) | SWAR_HAS_ZERO((word | ones) ^ (ones * '\''), ones);
+}
+
+static inline uint32_t swar_text_32(const char *p) {
+	const uint32_t ones = 0x01010101U;
+	uint32_t word;
+	memcpy(&word, p, 4);
+	return SWAR_HAS_ZERO(word ^ (ones * '"'), ones) | SWAR_HAS_ZERO((word | (ones * 2)) ^ (ones * '>'), ones) | SWAR_HAS_ZERO((word | ones) ^ (ones * '\''), ones);
+}
+
+// Text also escapes ampersands and single quotes. Find the first byte
+// ERB would escape so unchanged strings can be appended as they are.
+// As in special_index, the last read overlaps bytes already checked.
+static inline long text_index(const char *p, long n) {
+	long i = 0;
+
+#if defined(PHLEX_SSE2) || defined(PHLEX_NEON)
+	if (n >= 16) {
+		for (; n - i >= 16; i += 16) {
+			long index = text_index_16(p + i);
+			if (index < 16) return i + index;
+		}
+		return i == n ? n : n - 16 + text_index_16(p + n - 16);
 	}
 #endif
+
+	if (n >= 8) {
+		for (; n - i >= 8; i += 8) {
+			if (swar_text_64(p + i)) break;
+		}
+		if (n - i < 8) {
+			if (i == n || !swar_text_64(p + n - 8)) return n;
+			i = n - 8;
+		}
+	} else if (n >= 4) {
+		if (!(swar_text_32(p) | swar_text_32(p + n - 4))) return n;
+	}
+
 	for (; i < n; i++) {
 		unsigned char c = (unsigned char)p[i];
 		if (c == '"' || c == '&' || c == '\'' || ANGLE_P(c)) break;
