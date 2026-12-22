@@ -9,14 +9,18 @@ module Phlex::Compiler
 		Attributes = Data.define(:hoisted, :parts)
 		NO_ATTRIBUTES = Attributes.new(hoisted: [], parts: [])
 
-		# A part of the opening tag that runs a serialiser, which can raise.
-		Serialized = Data.define(:node)
+		# A part of the opening tag that runs a serialiser, which can raise, and
+		# the arguments that have Phlex::Native.append_attributes write it instead.
+		Serialized = Data.define(:node, :native)
 
 		# How a value is serialised, as cases tested in order: each a condition
 		# and an outcome, with an outcome for when none holds. An outcome is a
 		# Value, whose text goes between the attribute's name and closing quote,
 		# Text, which is the attribute's whole text, or further Cases.
-		Typed = Data.define(:name, :cases)
+		Typed = Data.define(:name, :cases, :native)
+
+		# What Phlex::Native.append_attributes calls each way of writing a value.
+		NATIVE_KINDS = { attribute: 0, reference: 1, reference_list: 2, data: 3, style: 4, text: 5, splat: 6 }.freeze
 		Cases = Data.define(:cases, :otherwise)
 		Value = Data.define(:node)
 		Text = Data.define(:node)
@@ -414,7 +418,15 @@ module Phlex::Compiler
 			buffer = @locals.fresh(:buffer)
 			length = @locals.fresh(:content_length)
 			content = @locals.fresh(:content)
-			empty = attributes.parts.map { |part| (Output::Guard === part) ? part.with(closing: "></#{tag}>") : part }
+			close = -> (part) do
+				case part
+				in Output::Guard then part.with(closing: "></#{tag}>")
+				in Output::Attributes then part.with(parts: part.parts.map(&close))
+				else part
+				end
+			end
+			empty = attributes.parts.map(&close)
+			collected = attributes.parts.grep(Output::Attributes).flat_map(&:prelude)
 
 			statements([
 				*attributes.hoisted,
@@ -430,15 +442,15 @@ module Phlex::Compiler
 									[
 										write(length, call(read(state_local), :output_bytesize)),
 										write(content, yield_self),
-										if_node(call(read(length), :==, call(read(state_local), :output_bytesize)), [element_value_output(read(content), read(buffer))]),
+										if_node(call(read(length), :==, call(read(state_local), :output_bytesize)), [value_output(read(content), read(buffer))]),
 									],
 									ensure_clause: ensure_node([call(read(buffer), :<<, string("</#{tag}>"))])
 								),
 							],
-							else_body: [yield_self]
+							else_body: [*collected, yield_self]
 						),
 					],
-					else_body: [if_node(should_render, [opening(buffer, literal("<#{tag}"), *empty, literal("></#{tag}>"))])]
+					else_body: [if_node(should_render, [opening(buffer, literal("<#{tag}"), *empty, literal("></#{tag}>"))], else_body: (collected unless collected.empty?))]
 				),
 				Refract::NilNode.new,
 			])
@@ -446,6 +458,12 @@ module Phlex::Compiler
 
 		private def yield_self
 			Refract::YieldNode.new(arguments: Refract::ArgumentsNode.new(arguments: [Refract::SelfNode.new]))
+		end
+
+		private def value_output(content, buffer)
+			return element_value_output(content, buffer) unless defined?(Phlex::Native)
+
+			unless_node(call(constant("Phlex::Native"), :append_content, buffer, content), [element_value_output(content, buffer)])
 		end
 
 		# How an element method outputs its block's value.
@@ -741,7 +759,7 @@ module Phlex::Compiler
 		private def content_output(content, element:)
 			if element
 				@appends += 1
-				if_node(should_render, [element_value_output(content, buffer)])
+				if_node(should_render, [value_output(content, buffer)])
 			else
 				implicit_output(content)
 			end
@@ -974,20 +992,21 @@ module Phlex::Compiler
 			value = hoisted_local(value, hoisted) if hoist || (quotable && !reference) || safe_prefix
 
 			if quotable && !reference
-				return [literal(" #{name}=\""), Serialized.new(quoted(value)), literal('"')]
+				return [literal(" #{name}=\""), Serialized.new(quoted(value), native_argument(:text, nil, value)), literal('"')]
 			end
 
 			if safe_prefix
 				serialized = call(constant("Phlex::SGML::Attributes"), :reference_attribute, key, string(name), value)
-				return [Typed.new(name:, cases: Cases.new(cases: [[decodable(value), Value.new(quoted(value))]], otherwise: Text.new(serialized)))]
+				return [Typed.new(name:, cases: Cases.new(cases: [[decodable(value), Value.new(quoted(value))]], otherwise: Text.new(serialized)), native: native_argument(value_kind(key_value, name), name, value))]
 			end
 
 			if reference
-				return [Serialized.new(call(constant("Phlex::SGML::Attributes"), :reference_attribute, key, string(name), value))]
+				value = hoisted_local(value, hoisted) unless hoist
+				return [Serialized.new(call(constant("Phlex::SGML::Attributes"), :reference_attribute, key, string(name), value), native_argument(value_kind(key_value, name), name, value))]
 			end
 
 			value = hoisted_local(value, hoisted) unless hoist
-			[typed_attribute(value, name) { call(constant("Phlex::SGML::Attributes"), :attribute, key, string(name), value) }]
+			[typed_attribute(value, name, kind: value_kind(key_value, name)) { call(constant("Phlex::SGML::Attributes"), :attribute, key, string(name), value) }]
 		end
 
 		private def simple_conditional?(node)
@@ -1017,6 +1036,19 @@ module Phlex::Compiler
 			!normalized.empty? && !normalized.start_with?("javascript:") && !"javascript:".start_with?(normalized)
 		end
 
+		private def native_argument(kind, name, value)
+			[Refract::IntegerNode.new(value: NATIVE_KINDS.fetch(kind)), name ? string(name) : Refract::NilNode.new, value]
+		end
+
+		private def value_kind(key, name)
+			if key == :style then :style
+			elsif Phlex::SGML::Attributes.data_attribute?(name) then :data
+			elsif Phlex::SGML::Attributes.reference_list_attribute?(name) then :reference_list
+			elsif Phlex::SGML::Attributes.reference_attribute?(name) then :reference
+			else :attribute
+			end
+		end
+
 		# Whether decoding the string's character references can't raise.
 		private def decodable(node)
 			Refract::OrNode.new(
@@ -1032,7 +1064,7 @@ module Phlex::Compiler
 		# or false, which come first as they do there. The value is read more
 		# than once, so it must be a local of the compiler's, which a String's
 		# methods can't reassign.
-		private def typed_attribute(value, name)
+		private def typed_attribute(value, name, kind: :attribute)
 			number = Refract::OrNode.new(left: call(constant("Integer"), :===, value), operator: "||", right: call(constant("Float"), :===, value))
 
 			truthy = Cases.new(
@@ -1052,7 +1084,7 @@ module Phlex::Compiler
 				otherwise: Text.new(string(""))
 			)
 
-			Typed.new(name:, cases:)
+			Typed.new(name:, cases:, native: native_argument(kind, name, value))
 		end
 
 		# Writes the value's text in the guard, to be appended as it is, which is
@@ -1264,13 +1296,21 @@ module Phlex::Compiler
 		private def attribute_parts(parts, closing)
 			writes = []
 
+			arguments = parts.flat_map do |part|
+				case part
+				in Serialized | Typed then part.native
+				in Output::Literal then [part]
+				in Output::Conditional | Output::Expression then [part.node]
+				end
+			end
+
 			last = parts.rindex { |part| part in Serialized | Typed }
 
 			parts = parts.each_with_index.map do |part, index|
-				part = Serialized.new(built(part)) if Typed === part && index != last
+				part = Serialized.new(built(part), part.native) if Typed === part && index != last
 
 				case part
-				in Serialized[node]
+				in Serialized[node:]
 					local = @locals.fresh(:attribute)
 					writes << write(local, node)
 					expression(read(local))
@@ -1286,6 +1326,9 @@ module Phlex::Compiler
 			return parts if writes.empty?
 
 			parts.unshift(Output::Guard.new(statements: writes, closing:))
+			return parts unless defined?(Phlex::Native)
+
+			[Output::Attributes.new(arguments:, prelude: [], parts:)]
 		end
 
 		# Whether splatting nil into a Hash literal is allowed, as it is in a call.
@@ -1295,6 +1338,45 @@ module Phlex::Compiler
 		SPLATS_IN_LITERALS = RUBY_ENGINE == "ruby" && RUBY_VERSION.to_f >= 4.0
 
 		private def compile_attribute_hash(element, keyword_hash, closing)
+			compile_splatted_attributes(element, keyword_hash, closing) || attribute_hash(element, keyword_hash, closing)
+		end
+
+		# Literal keys followed by one splat are written natively without building
+		# their Hash, unless a splatted key repeats one of them. Each value is
+		# evaluated once, in order, into a local either way.
+		private def compile_splatted_attributes(element, keyword_hash, closing)
+			return unless defined?(Phlex::Native) && SPLATS_IN_LITERALS && !attribute_normalizer(element)
+			return unless keyword_hash.elements in [Refract::AssocNode, *, Refract::AssocSplatNode[value: Refract::Node => splat]]
+
+			pairs = keyword_hash.elements[0..-2]
+			return unless pairs.all? { |pair| pair in Refract::AssocNode[key: Refract::SymbolNode] }
+
+			keys = pairs.map { |pair| static_value(pair.key) }
+			return if keys.uniq!
+
+			names = keys.map do |key|
+				Phlex::SGML::Attributes.attribute_name(key).tap { |name| Phlex::SGML::Attributes.validate_attribute_name(key, name) }
+			end
+
+			hoisted = []
+			arguments = []
+			elements = pairs.zip(keys, names).map do |pair, key, name|
+				value = hoisted_local(attribute_value(pair), hoisted)
+				arguments.concat(native_argument(value_kind(key, name), name, value))
+				Refract::AssocNode.new(key: pair.key, value:)
+			end
+
+			splatted = hoisted_local(splat, hoisted)
+			arguments.concat(native_argument(:splat, nil, splatted))
+
+			hash = attribute_hash(element, Refract::KeywordHashNode.new(elements: [*elements, Refract::AssocSplatNode.new(value: splatted)]), closing)
+			Attributes.new(hoisted:, parts: [Output::Attributes.new(arguments:, prelude: hash.hoisted, parts: hash.parts)])
+		rescue Phlex::ArgumentError
+			# Left to the serialiser, which skips a key whose value is nil or false.
+			nil
+		end
+
+		private def attribute_hash(element, keyword_hash, closing)
 			hash = case keyword_hash.elements
 				in [Refract::AssocNode, *] if SPLATS_IN_LITERALS then Refract::HashNode.new(elements: keyword_hash.elements)
 				in [*, Refract::AssocSplatNode, *] then call(constant("Phlex::Compiler"), :keywords, keyword_hash)

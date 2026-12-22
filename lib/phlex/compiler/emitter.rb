@@ -150,8 +150,10 @@ class Phlex::Compiler::Emitter < Refract::MutationVisitor
 	# Each part is appended in its own `<<` so that if one raises, everything
 	# before it has already reached the buffer, as at runtime. The whole
 	# statement evaluates to nil, like the element methods it replaces.
+	# Attributes that aren't rendered are still collected, which can raise.
 	private def append(parts)
-		parenthesized([if_node(should_render, appends(parts, buffer)), Refract::NilNode.new])
+		collected = parts.grep(Output::Attributes).flat_map(&:prelude)
+		parenthesized([if_node(should_render, appends(parts, buffer), else_body: (collected unless collected.empty?)), Refract::NilNode.new])
 	end
 
 	# The guard runs after the tag name and before any attributes. Flush the
@@ -164,6 +166,12 @@ class Phlex::Compiler::Emitter < Refract::MutationVisitor
 
 		while (part = pending.pop)
 			case part
+			in Output::Attributes
+				before = adjacent_text(run)
+				after = adjacent_text(pending)
+				body << chain(run, receiver) unless run.empty?
+				run = []
+				body << native_attributes(part, receiver, before, after)
 			in Output::Guard
 				done = @locals.fresh(:done)
 				guards << write(done, Refract::FalseNode.new)
@@ -217,6 +225,17 @@ class Phlex::Compiler::Emitter < Refract::MutationVisitor
 		in Refract::StatementsNode[body: [child]]
 			node.copy(body: [surround(child, before, after)])
 		end
+	end
+
+	private def native_attributes(part, receiver, before, after)
+		before &&= Output::Literal.new(before)
+		after &&= Output::Literal.new(after)
+		arguments = fuse([before, *part.arguments, after].compact).map { |argument| (Output::Literal === argument) ? string(argument.text) : argument }
+
+		unless_node(
+			call(constant("Phlex::Native"), :append_attributes, receiver, *arguments),
+			[*part.prelude, *appends([before, *part.parts, after].compact, receiver)]
+		)
 	end
 
 	private def chain(parts, receiver)
