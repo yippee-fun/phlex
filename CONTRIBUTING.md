@@ -21,7 +21,7 @@ bundle exec qd
 
 ## C extension
 
-`ext/phlex_native` serialises attributes in C. It must produce exactly the same output, and raise exactly the same errors, as the Ruby in `lib/phlex/sgml/attributes.rb`, handing anything uncommon back to Ruby. It assumes core methods such as `String#gsub` and `Hash#each` haven’t been redefined globally, and that `Phlex::SGML::Attributes` hasn’t been overridden.
+`ext/phlex_native` serialises attributes and escapes element text in C. Attribute serialisation must match `lib/phlex/sgml/attributes.rb`, and text escaping must match `buffer << ERB::Escape.html_escape(text)`, including the errors they raise. Uncommon cases fall back to Ruby. The extension assumes core methods such as `String#<<`, `String#gsub` and `Hash#each` haven’t been redefined globally, and that `Phlex::SGML::Attributes` and `ERB::Escape.html_escape` haven’t been overridden.
 
 `gem install phlex` builds it on CRuby 4.0 or later when a C compiler is available. Everywhere else, including JRuby, TruffleRuby, machines without a compiler or `make`, and failed builds, the install still succeeds and Phlex uses Ruby. RubyGems runs `ext/phlex_native/Rakefile` rather than `make`, so that a missing `make` can’t fail the install. Setting `PHLEX_NATIVE=false` while installing skips it.
 
@@ -35,7 +35,7 @@ To build it with AddressSanitizer and UndefinedBehaviorSanitizer and run the dif
 
 ```
 PHLEX_NATIVE_SANITIZE=true bundle exec rake compile
-PHLEX_NATIVE=true PHLEX_NATIVE_STRESS=true PHLEX_NATIVE_SANITIZE=true bundle exec qd ./quickdraw/native/attributes.test.rb
+PHLEX_NATIVE=true PHLEX_NATIVE_STRESS=true PHLEX_NATIVE_SANITIZE=true bundle exec qd ./quickdraw/native/attributes.test.rb ./quickdraw/native/text.test.rb
 ```
 
 Run `bundle exec rake clobber` afterwards, or the extension stays loaded for every test run.

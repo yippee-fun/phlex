@@ -83,6 +83,14 @@ module Phlex::SGML::Elements
 		end
 	end
 
+	def self.append_text(value)
+		if defined?(Phlex::Native)
+			"::Phlex::Native.append_text(buffer, #{value})"
+		else
+			"buffer << ::Phlex::Escape.html_escape(#{value})"
+		end
+	end
+
 	def self.normalizer_call(method_name)
 		if (normalizer = ATTRIBUTE_NORMALIZERS[method_name])
 			"Phlex::SGML::Elements.#{normalizer}(attributes)"
@@ -163,14 +171,14 @@ module Phlex::SGML::Elements
 								if ::Phlex::SGML::SafeObject === content
 									state.append(content.to_s)
 								elsif String === content
-									buffer << ::Phlex::Escape.html_escape(content)
+									#{Phlex::SGML::Elements.append_text('content')}
 								elsif Symbol === content
-									buffer << ::Phlex::Escape.html_escape(content.name)
+									#{Phlex::SGML::Elements.append_text('content.name')}
 								elsif nil === content
 									nil
 								else
 									if (formatted_object = format_object(content))
-										buffer << ::Phlex::Escape.html_escape(formatted_object)
+										#{Phlex::SGML::Elements.append_text('formatted_object')}
 									end
 								end
 							end
@@ -197,14 +205,14 @@ module Phlex::SGML::Elements
 								if ::Phlex::SGML::SafeObject === content
 									state.append(content.to_s)
 								elsif String === content
-									buffer << ::Phlex::Escape.html_escape(content)
+									#{Phlex::SGML::Elements.append_text('content')}
 								elsif Symbol === content
-									buffer << ::Phlex::Escape.html_escape(content.name)
+									#{Phlex::SGML::Elements.append_text('content.name')}
 								elsif nil === content
 									nil
 								else
 									if (formatted_object = format_object(content))
-										buffer << ::Phlex::Escape.html_escape(formatted_object)
+										#{Phlex::SGML::Elements.append_text('formatted_object')}
 									end
 								end
 							end
