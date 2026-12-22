@@ -47,7 +47,7 @@ class CompilerTest < Quickdraw::Test
 
 	if defined?(Phlex::Native)
 		test "an opening tag is appended by one native call, with the text around it" do
-			assert_equal native_calls(<<~'RUBY'), [
+			assert_equal native_calls(<<~RUBY), [
 				def a
 					a(href: @url, title: @title, data: { id: @id }) { @name }
 				end
@@ -59,7 +59,7 @@ class CompilerTest < Quickdraw::Test
 
 		if Phlex::Compiler::MethodCompiler::SPLATS_IN_LITERALS
 			test "attributes ahead of a splat are appended without building their Hash" do
-				assert_equal native_calls(<<~'RUBY'), [
+				assert_equal native_calls(<<~RUBY), [
 					def a
 						div(class: @class, style: @style, **@attributes)
 					end

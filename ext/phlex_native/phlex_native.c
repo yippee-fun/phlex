@@ -28,7 +28,7 @@
 #define NORMALIZED_CAPACITY 16
 
 static ID id_Escape, id_html_escape, id_append;
-static ID id_to_s, id_escape_value, id_unsafe_reference_p, id_unsafe_reference_list_p, id_Phlex, id_SGML, id_Attributes, id_SafeObject, id_SafeValue;
+static ID id_to_s, id_escape_value, id_unsafe_reference_p, id_unsafe_reference_list_p, id_compare_by_identity_p, id_Phlex, id_SGML, id_Attributes, id_SafeObject, id_SafeValue;
 static VALUE sym_style, sym_id, sym_underscore;
 static VALUE empty_string;
 static int utf8_index, usascii_index;
@@ -766,13 +766,20 @@ static int unsafe_attribute_p(const char *p, long n) {
 
 // unsafe_reference? (or unsafe_reference_list? for a list) on the value written
 // from `start`. The cheap check is the same one the Ruby version makes; anything
-// it can't rule out goes to Ruby.
+// it can't rule out goes to Ruby. Returns -1 if the caller's String was changed
+// or copied by then, as another thread could, so nothing after it can be trusted.
 static int unsafe_reference_p(output_t *o, long start, int kind) {
 	const char *p = o->ptr + start;
 	long n = o->length - start;
 	if (!memchr(p, '&', n) && !(memchr(p, ':', n) && (memchr(p, 'j', n) || memchr(p, 'J', n)))) return 0;
 	ID check = kind == REFERENCE_LIST ? id_unsafe_reference_list_p : id_unsafe_reference_p;
-	return RTEST(rb_funcall(o->receiver, check, 1, rb_utf8_str_new(p, n)));
+	int unsafe = RTEST(rb_funcall(o->receiver, check, 1, rb_utf8_str_new(p, n)));
+
+	if (o->shared) {
+		rb_str_modify(o->string);
+		if (RSTRING_PTR(o->string) != o->ptr || RSTRING_LEN(o->string) != o->start) return -1;
+	}
+	return unsafe;
 }
 
 // One attribute whose name has passed the top-level checks.
@@ -820,7 +827,9 @@ static int put_attribute(output_t *o, VALUE k, const char *name, long name_lengt
 		return 0;
 	}
 
-	if (reference && unsafe_reference_p(o, start, reference)) {
+	int unsafe = reference ? unsafe_reference_p(o, start, reference) : 0;
+	if (unsafe < 0) return 0;
+	if (unsafe) {
 		// Only safe values are never dropped, and Ruby decides for anything that's one.
 		if (RTEST(rb_obj_is_kind_of(v, safe_value_class))) return 0;
 		o->length = mark;
@@ -1126,18 +1135,21 @@ static VALUE native_append_text(VALUE self, VALUE buffer, VALUE text) {
 
 typedef struct {
 	output_t *output;
+	VALUE splat;
 	int argc;
 	VALUE *argv;
 	int repeated;
 } explicit_t;
 
-// Whether a splatted key could replace one of the attributes before it.
+// Whether a splatted key could replace one of the attributes before it, or
+// another splatted key, as equal Strings compared by identity would.
 static int splatted_key_each(VALUE k, VALUE v, VALUE arg) {
 	explicit_t *explicit = (explicit_t *)arg;
 	const char *name;
 	long n;
 	name_checks_t checks;
 	char stack_name[STACK_NAME_CAPACITY];
+	if (!SYMBOL_P(k) && RTEST(rb_funcall(explicit->splat, id_compare_by_identity_p, 0))) goto repeated;
 	if (!top_level_name(explicit->output, k, stack_name, &name, &n, &checks)) goto repeated;
 
 	for (int i = 0; i < explicit->argc; i++) {
@@ -1170,6 +1182,13 @@ static int put_argument(output_t *o, int kind, VALUE name, VALUE v) {
 		kind = NOT_REFERENCE;
 	}
 	return put_attribute(o, k, RSTRING_PTR(name), RSTRING_LEN(name), v, kind);
+}
+
+static int ascii_p(const char *p, long n) {
+	for (long i = 0; i < n; i++) {
+		if (p[i] & 0x80) return 0;
+	}
+	return 1;
 }
 
 // Phlex::Native.append_attributes(buffer, *parts)
@@ -1213,7 +1232,7 @@ static VALUE native_append_attributes(int argc, VALUE *argv, VALUE self) {
 		if (kind == KIND_SPLAT) {
 			appended = plain_hash_p(v);
 			if (appended && RHASH_SIZE(v) > 0) {
-				explicit_t explicit = { &o, i - 1, argv + 1, 0 };
+				explicit_t explicit = { &o, v, i - 1, argv + 1, 0 };
 				rb_hash_foreach(v, splatted_key_each, (VALUE)&explicit);
 				nested_t top = { &o, 0, explicit.repeated, 0, 0 };
 				if (!top.fallback) rb_hash_foreach(v, top_level_each, (VALUE)&top);
@@ -1225,13 +1244,27 @@ static VALUE native_append_attributes(int argc, VALUE *argv, VALUE self) {
 		i += 2;
 	}
 
-	rb_str_set_len(buffer, appended ? o.length : o.start);
-	if (!appended) ENC_CODERANGE_SET(buffer, coderange);
-	else if (coderange != ENC_CODERANGE_7BIT && coderange != ENC_CODERANGE_VALID) ENC_CODERANGE_CLEAR(buffer);
-	else ENC_CODERANGE_SET(buffer, o.ascii_only ? coderange : ENC_CODERANGE_VALID);
+	if (!appended) {
+		// Setting the length it still has puts back the terminator that was written over.
+		int unchanged = RSTRING_LEN(buffer) == o.start;
+		rb_str_set_len(buffer, RSTRING_LEN(buffer));
+		if (unchanged) ENC_CODERANGE_SET(buffer, coderange);
+		return Qfalse;
+	}
+
+	rb_str_set_len(buffer, o.length);
+	if (coderange == ENC_CODERANGE_7BIT) {
+		// Something that wasn't ASCII may have been read and then left out.
+		if (!o.ascii_only && !ascii_p(o.ptr + o.start, o.length - o.start)) coderange = ENC_CODERANGE_VALID;
+		ENC_CODERANGE_SET(buffer, coderange);
+	} else if (coderange == ENC_CODERANGE_VALID) {
+		ENC_CODERANGE_SET(buffer, coderange);
+	} else {
+		ENC_CODERANGE_CLEAR(buffer);
+	}
 
 	RB_GC_GUARD(buffer);
-	return appended ? Qtrue : Qfalse;
+	return Qtrue;
 }
 
 // Phlex::Native.append_content(buffer, content): an element's value, or false
@@ -1253,6 +1286,7 @@ void Init_phlex_native(void) {
 	id_escape_value = rb_intern("escape_value");
 	id_unsafe_reference_p = rb_intern("unsafe_reference?");
 	id_unsafe_reference_list_p = rb_intern("unsafe_reference_list?");
+	id_compare_by_identity_p = rb_intern("compare_by_identity?");
 	id_Phlex = rb_intern("Phlex");
 	id_Escape = rb_intern("Escape");
 	id_html_escape = rb_intern("html_escape");

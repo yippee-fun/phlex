@@ -187,7 +187,7 @@ class NativeAttributesTest < Quickdraw::Test
 
 	# Appends the pairs as compiled code does, then compares with Ruby's serialiser.
 	# When it declines, the buffer must be exactly as it was.
-	def self.compare_append(prefix, explicit, splat = nil)
+	def self.compare_append(prefix, tag, explicit, splat = nil)
 		buffer = prefix.dup
 		buffer.ascii_only?
 		before = outcome { buffer.dup }
@@ -196,20 +196,20 @@ class NativeAttributesTest < Quickdraw::Test
 		arguments.push(6, nil, splat) unless splat.nil?
 
 		native = begin
-			Phlex::Native.append_attributes(buffer, "<é", *arguments, ">")
+			Phlex::Native.append_attributes(buffer, tag, *arguments, ">")
 		rescue Exception => e
 			e
 		end
 
 		if native == true
-			expected = outcome { prefix.dup << "<é" << Attributes.instance_method(:generate_attributes).bind_call(Attributes, { **explicit, **splat }) << ">" }
+			expected = outcome { prefix.dup << tag << Attributes.instance_method(:generate_attributes).bind_call(Attributes, { **explicit, **splat }) << ">" }
 			actual = outcome { buffer }
 		else
 			expected = before
 			actual = outcome { buffer }
 		end
 
-		{ prefix:, explicit:, splat:, native:, expected:, actual: } unless expected == actual
+		{ prefix:, tag:, explicit:, splat:, native:, expected:, actual: } unless expected == actual
 	end
 
 	def self.random_append(rng)
@@ -217,7 +217,7 @@ class NativeAttributesTest < Quickdraw::Test
 		explicit = APPENDED_NAMES.keys.sample(rng.rand(4), random: rng).to_h { |key| [key, random_value(rng, 1)] }
 		splat = [nil, random_hash(rng), SCALARS.sample(random: rng), APPENDED_NAMES.keys.sample(2, random: rng).to_h { |key| [key, SCALARS.sample(random: rng)] }].sample(random: rng)
 
-		compare_append(prefix, explicit, splat)
+		compare_append(prefix, rng.rand(4).zero? ? "<é" : "<a", explicit, splat)
 	end
 
 	test "is prepended to Phlex::SGML::Attributes" do
@@ -453,6 +453,26 @@ class NativeAttributesTest < Quickdraw::Test
 
 		assert_equal Phlex::Native.append_attributes(buffer, "<a", 0, "id", :post_1, 4, "style", { z_index: 2 }, 3, "data", { a: 1.5 }, 5, nil, "é\"", 6, nil, attributes, ">"), true
 		assert_equal buffer, %(<a id="post-1" style="z-index: 2;" data-a="1.5"é&quot; class="a b-c" aria-x-y="1" disabled href="/?a&b">)
+	end
+
+	test "knows the buffer is still ASCII when text that isn't is left out" do
+		buffer = +"x"
+		assert_equal Phlex::Native.append_attributes(buffer, "<a", 1, "href", "javascript:é", 4, "style", { "é": nil }, 6, nil, { src: "javascript:é" }, ">"), true
+		assert_equal buffer.ascii_only?, true
+		assert_equal buffer.hash, "x<a>".hash
+	end
+
+	test "leaves the buffer as it was when splatting equal Strings compared by identity" do
+		buffer = +"x"
+		attributes = {}.compare_by_identity.tap { |hash| 2.times { |value| hash["title".dup] = value } }
+		assert_equal Phlex::Native.append_attributes(buffer, "<a", 6, nil, attributes, ">"), false
+		assert_equal buffer, "x"
+	end
+
+	test "appends String keys that are splatted" do
+		buffer = +""
+		assert_equal Phlex::Native.append_attributes(buffer, "<a", 0, "id", "a", 6, nil, { "x-on:click" => "b" }, ">"), true
+		assert_equal buffer, %(<a id="a" x-on:click="b">)
 	end
 
 	test "drops unsafe references when appending" do

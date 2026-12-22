@@ -38,6 +38,7 @@ module EquivalenceCases
 			"an unsafe name" => -> (_) { { onclick: "x" } },
 			"a value Ruby writes" => -> (log) { { id: Described.new(log) } },
 			"a Hash with a default" => -> (_) { Hash.new("default").merge!(id: "a") },
+			"equal keys compared by identity" => -> (_) { {}.compare_by_identity.tap { |hash| 2.times { |i| hash["title".dup] = i } } },
 			"a subclass of Hash" => -> (_) { Class.new(Hash)[id: "a"] },
 			"to_hash" => -> (log) { Collected.new({ id: "a" }, log) },
 			"to_hash returning something else" => -> (log) { Collected.new(1, log) },

@@ -997,16 +997,16 @@ module Phlex::Compiler
 
 			if safe_prefix
 				serialized = call(constant("Phlex::SGML::Attributes"), :reference_attribute, key, string(name), value)
-				return [Typed.new(name:, cases: Cases.new(cases: [[decodable(value), Value.new(quoted(value))]], otherwise: Text.new(serialized)), native: native_argument(reference_kind(name), name, value))]
+				return [Typed.new(name:, cases: Cases.new(cases: [[decodable(value), Value.new(quoted(value))]], otherwise: Text.new(serialized)), native: native_argument(value_kind(key_value, name), name, value))]
 			end
 
 			if reference
 				value = hoisted_local(value, hoisted) unless hoist
-				return [Serialized.new(call(constant("Phlex::SGML::Attributes"), :reference_attribute, key, string(name), value), native_argument(reference_kind(name), name, value))]
+				return [Serialized.new(call(constant("Phlex::SGML::Attributes"), :reference_attribute, key, string(name), value), native_argument(value_kind(key_value, name), name, value))]
 			end
 
 			value = hoisted_local(value, hoisted) unless hoist
-			[typed_attribute(value, name, kind: (key_value == :style) ? :style : :attribute) { call(constant("Phlex::SGML::Attributes"), :attribute, key, string(name), value) }]
+			[typed_attribute(value, name, kind: value_kind(key_value, name)) { call(constant("Phlex::SGML::Attributes"), :attribute, key, string(name), value) }]
 		end
 
 		private def simple_conditional?(node)
@@ -1040,8 +1040,13 @@ module Phlex::Compiler
 			[Refract::IntegerNode.new(value: NATIVE_KINDS.fetch(kind)), name ? string(name) : Refract::NilNode.new, value]
 		end
 
-		private def reference_kind(name)
-			Phlex::SGML::Attributes.reference_list_attribute?(name) ? :reference_list : :reference
+		private def value_kind(key, name)
+			if key == :style then :style
+			elsif Phlex::SGML::Attributes.data_attribute?(name) then :data
+			elsif Phlex::SGML::Attributes.reference_list_attribute?(name) then :reference_list
+			elsif Phlex::SGML::Attributes.reference_attribute?(name) then :reference
+			else :attribute
+			end
 		end
 
 		# Whether decoding the string's character references can't raise.
@@ -1357,7 +1362,7 @@ module Phlex::Compiler
 			arguments = []
 			elements = pairs.zip(keys, names).map do |pair, key, name|
 				value = hoisted_local(attribute_value(pair), hoisted)
-				arguments.concat(native_argument(splatted_kind(key, name), name, value))
+				arguments.concat(native_argument(value_kind(key, name), name, value))
 				Refract::AssocNode.new(key: pair.key, value:)
 			end
 
@@ -1369,14 +1374,6 @@ module Phlex::Compiler
 		rescue Phlex::ArgumentError
 			# Left to the serialiser, which skips a key whose value is nil or false.
 			nil
-		end
-
-		private def splatted_kind(key, name)
-			if key == :style then :style
-			elsif Phlex::SGML::Attributes.data_attribute?(name) then :data
-			elsif Phlex::SGML::Attributes.reference_attribute?(name) then reference_kind(name)
-			else :attribute
-			end
 		end
 
 		private def attribute_hash(element, keyword_hash, closing)
