@@ -2624,11 +2624,72 @@ class CompilerLifecycleTest < Quickdraw::Test
 		end
 	end
 
+	test "a compiled kit call loads a component that's now private and autoloaded" do
+		with_kit do
+			Dir.mktmpdir do |dir|
+				path = File.join(dir, "card.rb")
+				File.write(path, "module LifecycleKit\n\tclass Card < Phlex::HTML\n\t\tdef view_template = br\n\tend\nend\n")
+				LifecycleKit.__send__(:remove_const, :Card)
+				LifecycleKit.autoload(:Card, path)
+				LifecycleKit.__send__(:private_constant, :Card)
+
+				assert_equal LifecycleKitPage.call, "<br>"
+			end
+		end
+	end
+
+	test "a kit with a const_missing of its own is looked up as its method does" do
+		with_kit do
+			LifecycleKit.define_singleton_method(:const_missing) { |name| raise "missing #{name}" }
+			Phlex::Compiler.recompile(LifecycleKitPage)
+			LifecycleKit.__send__(:private_constant, :Card)
+			assert_equal LifecycleKitPage.call, "<hr>"
+		end
+	end
+
+	if defined?(::Ractor)
+		test "a compiled kit call reaches a private component, and names a missing one, in another Ractor" do
+			with_kit do
+				experimental = Warning[:experimental]
+				Warning[:experimental] = false
+				in_ractor = -> {
+					ractor = Ractor.new do
+						LifecycleKitPage.call
+					rescue Exception => e
+						e.message
+					end
+					ractor.respond_to?(:value) ? ractor.value : ractor.take
+				}
+
+				LifecycleKit.__send__(:private_constant, :Card)
+				assert_equal in_ractor.call, "<hr>"
+
+				LifecycleKit.__send__(:remove_const, :Card)
+				assert_equal in_ractor.call, "uninitialized constant LifecycleKit::Card"
+			ensure
+				Warning[:experimental] = experimental
+			end
+		end
+	end
+
+	test "the compiler can be turned off in a signal handler" do
+		without_lazy_compilation do
+			previous = trap("USR2") { Phlex::Compiler.disable! }
+			epoch = Phlex.__settling_epoch__
+			Process.kill("USR2", Process.pid)
+			sleep 0.01 while epoch.equal?(Phlex.__settling_epoch__)
+			refute Phlex::Compiler.enabled?
+		ensure
+			trap("USR2", previous || "DEFAULT")
+		end
+	end
+
 	test "a compiled kit call finds a component replaced after compiling, and raises once it's gone" do
 		with_kit do
 			LifecycleKit.__send__(:remove_const, :Card)
 			error = assert_raises(NameError) { LifecycleKitPage.call }
 			assert_equal error.message, "uninitialized constant LifecycleKit::Card"
+			assert_equal error.cause, nil
 
 			LifecycleKit.const_set(:Card, Class.new(Phlex::HTML) { def view_template = br })
 			assert_equal LifecycleKitPage.call, "<br>"

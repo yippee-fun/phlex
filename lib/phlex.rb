@@ -55,12 +55,11 @@ module Phlex
 	# settled in, and renders without asking again until the epoch changes.
 	# Whatever could unsettle a class starts a new one. Lives here so any
 	# Ractor can read it without loading the compiler.
-	@__settling_epoch__ = 0
-	SETTLING_EPOCH_MUTEX = Mutex.new
+	@__settling_epoch__ = Object.new.freeze
 	singleton_class.attr_reader :__settling_epoch__
 
 	def self.__unsettle__
-		SETTLING_EPOCH_MUTEX.synchronize { @__settling_epoch__ += 1 }
+		@__settling_epoch__ = Object.new.freeze
 	end
 
 	COMPILED_SOURCE_MAPS_MUTEX = Mutex.new

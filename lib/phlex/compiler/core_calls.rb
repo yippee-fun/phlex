@@ -58,7 +58,7 @@ module Phlex::Compiler::CoreCalls
 	# Phlex's own methods compiled code calls, whose redefinition would change
 	# it but not the runtime, which doesn't call them.
 	HELPERS = {
-		Phlex::Compiler.singleton_class => %i[keywords escape_value symbol_value private_constant? yield_component nested_attributes],
+		Phlex::Compiler.singleton_class => %i[keywords escape_value symbol_value kit_constant_error? yield_component nested_attributes],
 		Phlex::SGML::Attributes.singleton_class => %i[attribute reference_attribute generate_attributes],
 		**(defined?(Phlex::Native) ? { Phlex::Native.singleton_class => %i[escape_value] } : {}),
 	}.freeze

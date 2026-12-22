@@ -258,13 +258,14 @@ class Phlex::Compiler::Environment
 		path if own_const_get?(path)
 	end
 
-	# Whether each constant along a kit component's path is public, so a constant path can read it.
-	def public_constants?(path)
+	# Whether a constant path can read a kit component: each constant along it
+	# is public, and no module has a `const_missing` a private one would reach.
+	def constant_path?(path)
 		# `::BEGIN` and `::END` are syntax errors.
 		return false if path.first in :BEGIN | :END
 
 		path.reduce(Object) do |namespace, name|
-			return false unless CONSTANTS.bind_call(namespace, false).include?(name)
+			return false unless CONSTANTS.bind_call(namespace, false).include?(name) && METHOD.bind_call(namespace, :const_missing).owner.equal?(Module)
 
 			CONST_GET.bind_call(namespace, name, false)
 		end

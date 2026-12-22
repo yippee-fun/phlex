@@ -159,14 +159,17 @@ module Phlex::Compiler
 		(name.include?('"') || name.include?("<") || name.include?(">")) ? name.gsub(Phlex::SGML::Attributes::UNSAFE_VALUE_CHARS, Phlex::SGML::Attributes::VALUE_ESCAPES) : name
 	end
 
-	# Whether reading a constant raised the exception only because it's private,
-	# rather than missing or raising as it was loaded.
-	def self.private_constant?(exception)
-		(namespace = exception.receiver) && Module === namespace && (name = exception.name) &&
-			CONST_DEFINED.bind_call(namespace, name, false) && !AUTOLOAD.bind_call(namespace, name, false) &&
-			!CONSTANTS.bind_call(namespace, false).include?(name)
-	rescue ::ArgumentError, ::NameError
-		# An exception raised without a receiver, or with a name no constant could have.
+	# Whether reading a kit component's constant path raised the exception
+	# because one of the path's own constants is private or missing, rather than
+	# as one was loaded. Any Ractor can call it, so it takes its own reflection.
+	def self.kit_constant_error?(exception, path)
+		receiver, name = exception.receiver, exception.name
+		return false unless Module === receiver
+
+		constant = receiver.equal?(Object) ? name.name : "#{Module.instance_method(:name).bind_call(receiver)}::#{name}"
+		path == constant || path.start_with?("#{constant}::")
+	rescue ::ArgumentError
+		# Raised by a NameError made without a receiver.
 		false
 	end
 
@@ -768,7 +771,6 @@ module Phlex::Compiler
 	# pass for another, nor a namespace hide or invent its constants.
 	NAME = Module.instance_method(:name)
 	CONST_DEFINED = Module.instance_method(:const_defined?)
-	CONSTANTS = Module.instance_method(:constants)
 	AUTOLOAD = Module.instance_method(:autoload?)
 	CONST_GET = Module.instance_method(:const_get)
 

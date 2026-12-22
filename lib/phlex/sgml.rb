@@ -22,8 +22,8 @@ class Phlex::SGML
 				raise Phlex::ArgumentError, "Expected compile to be true or false, got #{value.inspect}."
 			end
 
+			Phlex.__unsettle__ unless @__phlex_compile__.equal?(value)
 			@__phlex_compile__ = value
-			Phlex.__unsettle__
 		end
 
 		def compile?

@@ -286,21 +286,30 @@ module Phlex::Compiler
 		end
 
 		# Ruby caches a constant path, but not the `const_get` calls the kit's
-		# method makes, which unlike a path reach a private constant. One may be
-		# made private after compiling, so the path falls back to them.
+		# method makes, which unlike a path reach a private constant, or one with
+		# the same name at the top level. The constants may change after
+		# compiling, so when the path can't be read those calls are made instead.
 		private def kit_component(path)
-			return kit_lookup(path) unless @environment.public_constants?(path)
+			return kit_lookup(path) unless @environment.constant_path?(path)
 
+			# Outside the rescue, so what those calls raise has no `cause`.
 			parenthesized([
-				begin_node(
-					[constant(path.join("::"))],
-					rescue_clause: rescue_node(
-						[constant("NameError")],
-						Refract::LocalVariableTargetNode.new(name: Locals::EXCEPTION, depth: nil),
-						[
-							if_node(call(constant("Phlex::Compiler"), :private_constant?, read(Locals::EXCEPTION)), [kit_lookup(path)], else_body: [call(constant("Kernel"), :raise, read(Locals::EXCEPTION))]),
-						]
-					)
+				Refract::OrNode.new(
+					left: begin_node(
+						[constant(path.join("::"))],
+						rescue_clause: rescue_node(
+							[constant("NameError")],
+							Refract::LocalVariableTargetNode.new(name: Locals::EXCEPTION, depth: nil),
+							[
+								unless_node(
+									call(constant("Phlex::Compiler"), :kit_constant_error?, read(Locals::EXCEPTION), string(path.join("::"))),
+									[call(constant("Kernel"), :raise, read(Locals::EXCEPTION))]
+								),
+							]
+						)
+					),
+					operator: "||",
+					right: kit_lookup(path)
 				),
 			])
 		end
