@@ -23,6 +23,7 @@ class Phlex::SGML
 			end
 
 			@__phlex_compile__ = value
+			Phlex.__unsettle__
 		end
 
 		def compile?
@@ -30,17 +31,22 @@ class Phlex::SGML
 			klass = SUPERCLASS.bind_call(klass) until IVAR_DEFINED.bind_call(klass, :@__phlex_compile__)
 			IVAR_GET.bind_call(klass, :@__phlex_compile__)
 		end
+
+		# The epoch in which the compiler last found it had nothing to do for the class.
+		attr_reader :__phlex_settled__
 	end
 
-	# Called directly, so a class overriding them can't change which setting it
-	# inherits, nor a component which class is compiled when it renders.
+	# Called directly, so a class overriding them can't change which setting it inherits.
 	SUPERCLASS = Class.instance_method(:superclass)
 	IVAR_DEFINED = Kernel.instance_method(:instance_variable_defined?)
 	IVAR_GET = Kernel.instance_method(:instance_variable_get)
-	CLASS = Kernel.instance_method(:class)
 	FROZEN = Kernel.instance_method(:frozen?)
 
 	@__phlex_compile__ = true
+
+	# Kernel#class under a name a component can't override, so it can't change
+	# which class is compiled when it renders. YJIT inlines it, unlike `bind_call`.
+	alias_method :__phlex_class__, :class
 
 	def view_template
 		if block_given?
@@ -78,8 +84,11 @@ class Phlex::SGML
 	end
 
 	def internal_call(parent: nil, state: nil, &)
-		# Checked first so another Ractor never autoloads the compiler.
-		Phlex::Compiler.compile_on_first_render(CLASS.bind_call(self)) if Phlex.__main_ractor__?
+		# Every render of every component gets here, so one that's settled costs only this comparison.
+		unless Phlex.__settling_epoch__.equal?((component = __phlex_class__).__phlex_settled__)
+			# Checked first so another Ractor never autoloads the compiler.
+			Phlex::Compiler.compile_on_first_render(component) if Phlex.__main_ractor__?
+		end
 
 		if @_state
 			raise Phlex::DoubleRenderError.new(
@@ -121,7 +130,10 @@ class Phlex::SGML
 
 			around_template do
 				view_template do |*args|
-					if args.length > 0
+					if args.length == 1
+						# YJIT doesn't compile a call that splats into a rest parameter.
+						__yield_content_with_arg__(args[0], &block)
+					elsif args.length > 0
 						__yield_content_with_args__(*args, &block)
 					else
 						__yield_content__(&block)
@@ -443,6 +455,18 @@ class Phlex::SGML
 
 		original_length = state.output_bytesize
 		content = yield # <-- doesn’t yield self 😉
+		__implicit_output__(content) if original_length == state.output_bytesize
+
+		nil
+	end
+
+	private def __yield_content_with_arg__(arg)
+		return unless block_given?
+
+		state = @_state
+
+		original_length = state.output_bytesize
+		content = yield(arg)
 		__implicit_output__(content) if original_length == state.output_bytesize
 
 		nil

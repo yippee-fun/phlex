@@ -51,6 +51,18 @@ module Phlex
 
 	def self.__compiled_source_maps__ = @compiled_source_maps
 
+	# A class the compiler has nothing to do for remembers the epoch it was
+	# settled in, and renders without asking again until the epoch changes.
+	# Whatever could unsettle a class starts a new one. Lives here so any
+	# Ractor can read it without loading the compiler.
+	@__settling_epoch__ = 0
+	SETTLING_EPOCH_MUTEX = Mutex.new
+	singleton_class.attr_reader :__settling_epoch__
+
+	def self.__unsettle__
+		SETTLING_EPOCH_MUTEX.synchronize { @__settling_epoch__ += 1 }
+	end
+
 	COMPILED_SOURCE_MAPS_MUTEX = Mutex.new
 
 	def self.__add_compiled_source_map__(compiled_path, generation)
