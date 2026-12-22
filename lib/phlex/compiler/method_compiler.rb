@@ -1043,7 +1043,7 @@ module Phlex::Compiler
 			statement = lower_cases(typed.cases) do |outcome|
 				case outcome
 				in Value[node] then [write(escaped, node)]
-				in Text[node] then [write(escaped, Refract::NilNode.new), write(text, node)]
+				in Text[node] then [write(text, node), write(escaped, Refract::NilNode.new)]
 				end
 			end
 

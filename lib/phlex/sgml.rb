@@ -410,10 +410,7 @@ class Phlex::SGML
 	end
 
 	private def format_object(object)
-		case object
-		when Float, Integer
-			object.to_s
-		end
+		object.to_s if Float === object || Integer === object
 	end
 
 	private def around_template
@@ -488,14 +485,15 @@ class Phlex::SGML
 		state = @_state
 		return true unless state.should_render?
 
-		case content
-		when Phlex::SGML::SafeObject
+		# Not a `case`, because YJIT in Ruby 4.0 leaves compiled code for good at a
+		# constant that's first read straight after a local.
+		if Phlex::SGML::SafeObject === content
 			state.append(content.to_s)
-		when String
+		elsif String === content
 			state.buffer << Phlex::Escape.html_escape(content)
-		when Symbol
+		elsif Symbol === content
 			state.buffer << Phlex::Escape.html_escape(content.name)
-		when nil
+		elsif nil === content
 			nil
 		else
 			if (formatted_object = format_object(content))
@@ -513,12 +511,11 @@ class Phlex::SGML
 		state = @_state
 		return true unless state.should_render?
 
-		case content
-		when String
+		if String === content
 			state.buffer << Phlex::Escape.html_escape(content)
-		when Symbol
+		elsif Symbol === content
 			state.buffer << Phlex::Escape.html_escape(content.name)
-		when nil
+		elsif nil === content
 			nil
 		else
 			if (formatted_object = format_object(content))

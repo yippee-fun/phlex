@@ -160,14 +160,13 @@ module Phlex::SGML::Elements
 							original_length = state.output_bytesize
 							content = yield(self)
 							if original_length == state.output_bytesize
-								case content
-								when ::Phlex::SGML::SafeObject
+								if ::Phlex::SGML::SafeObject === content
 									state.append(content.to_s)
-								when String
+								elsif String === content
 									buffer << ::Phlex::Escape.html_escape(content)
-								when Symbol
+								elsif Symbol === content
 									buffer << ::Phlex::Escape.html_escape(content.name)
-								when nil
+								elsif nil === content
 									nil
 								else
 									if (formatted_object = format_object(content))
@@ -195,14 +194,13 @@ module Phlex::SGML::Elements
 							original_length = state.output_bytesize
 							content = yield(self)
 							if original_length == state.output_bytesize
-								case content
-								when ::Phlex::SGML::SafeObject
+								if ::Phlex::SGML::SafeObject === content
 									state.append(content.to_s)
-								when String
+								elsif String === content
 									buffer << ::Phlex::Escape.html_escape(content)
-								when Symbol
+								elsif Symbol === content
 									buffer << ::Phlex::Escape.html_escape(content.name)
-								when nil
+								elsif nil === content
 									nil
 								else
 									if (formatted_object = format_object(content))

@@ -155,7 +155,9 @@ class Phlex::Compiler::Emitter < Refract::MutationVisitor
 
 	# One chain for each run of parts, and a choice of appends for each Choice.
 	private def appends(parts, receiver)
-		parts.slice_when { |a, b| Output::Choice === a || Output::Choice === b }.map do |run|
+		@guards = []
+
+		chains = parts.slice_when { |a, b| Output::Choice === a || Output::Choice === b }.map do |run|
 			case run
 			in [Output::Choice => choice]
 				if_node(
@@ -167,6 +169,8 @@ class Phlex::Compiler::Emitter < Refract::MutationVisitor
 				chain(run, receiver)
 			end
 		end
+
+		[*@guards, *chains]
 	end
 
 	private def chain(parts, receiver)
@@ -192,12 +196,15 @@ class Phlex::Compiler::Emitter < Refract::MutationVisitor
 	end
 
 	# The guard is an expression inside the append chain, so the opening tag's
-	# text has already been appended when the closing text is.
+	# text has already been appended when the closing text is. Its local is set
+	# before the chain because YJIT in Ruby 4.0 leaves compiled code for good at a
+	# constant that's first read straight after a short run of local reads or writes.
 	private def guard(part, receiver)
 		done = @locals.fresh(:done)
+		@guards << write(done, Refract::FalseNode.new)
 
 		begin_node(
-			[write(done, Refract::FalseNode.new), *part.statements, write(done, Refract::TrueNode.new), lower(part.result, receiver)],
+			[*part.statements, write(done, Refract::TrueNode.new), lower(part.result, receiver)],
 			ensure_clause: ensure_node([unless_node(read(done), [call(receiver, :<<, string(part.closing))], inline: true)])
 		)
 	end

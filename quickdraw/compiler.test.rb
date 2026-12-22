@@ -242,8 +242,8 @@ class CompilerTest < Quickdraw::Test
 					__phlex_state__ = @_state
 					__phlex_value_1__ = @cls
 					(if __phlex_state__.should_render?
+						__phlex_done_4__ = false
 						__phlex_state__.buffer.<<("<div").<<(begin
-							__phlex_done_4__ = false
 							if ::String.===(__phlex_value_1__)
 								__phlex_escaped_2__ = (if ((__phlex_value_1__.include?('"') || __phlex_value_1__.include?("<")) || __phlex_value_1__.include?(">"))
 									::Phlex::Compiler.escape_value(__phlex_value_1__)
@@ -251,20 +251,20 @@ class CompilerTest < Quickdraw::Test
 									__phlex_value_1__
 								end)
 							elsif true.===(__phlex_value_1__)
-								__phlex_escaped_2__ = nil
 								__phlex_text_3__ = " class"
+								__phlex_escaped_2__ = nil
 							elsif __phlex_value_1__
 								if ::Symbol.===(__phlex_value_1__)
 									__phlex_escaped_2__ = ::Phlex::Compiler.symbol_value(__phlex_value_1__)
 								elsif (::Integer.===(__phlex_value_1__) || ::Float.===(__phlex_value_1__))
 									__phlex_escaped_2__ = __phlex_value_1__.to_s
 								else
-									__phlex_escaped_2__ = nil
 									__phlex_text_3__ = ::Phlex::SGML::Attributes.attribute(:class, "class", __phlex_value_1__)
+									__phlex_escaped_2__ = nil
 								end
 							else
-								__phlex_escaped_2__ = nil
 								__phlex_text_3__ = ""
+								__phlex_escaped_2__ = nil
 							end
 							__phlex_done_4__ = true
 							""
@@ -297,8 +297,8 @@ class CompilerTest < Quickdraw::Test
 					__phlex_state__ = @_state
 					__phlex_value_1__ = dom_id
 					(if __phlex_state__.should_render?
+						__phlex_done_4__ = false
 						__phlex_state__.buffer.<<("<div").<<(begin
-							__phlex_done_4__ = false
 							if ::String.===(__phlex_value_1__)
 								__phlex_escaped_2__ = (if ((__phlex_value_1__.include?('"') || __phlex_value_1__.include?("<")) || __phlex_value_1__.include?(">"))
 									::Phlex::Compiler.escape_value(__phlex_value_1__)
@@ -306,20 +306,20 @@ class CompilerTest < Quickdraw::Test
 									__phlex_value_1__
 								end)
 							elsif true.===(__phlex_value_1__)
-								__phlex_escaped_2__ = nil
 								__phlex_text_3__ = " id"
+								__phlex_escaped_2__ = nil
 							elsif __phlex_value_1__
 								if ::Symbol.===(__phlex_value_1__)
 									__phlex_escaped_2__ = ::Phlex::Compiler.symbol_value(__phlex_value_1__)
 								elsif (::Integer.===(__phlex_value_1__) || ::Float.===(__phlex_value_1__))
 									__phlex_escaped_2__ = __phlex_value_1__.to_s
 								else
-									__phlex_escaped_2__ = nil
 									__phlex_text_3__ = ::Phlex::SGML::Attributes.attribute(:id, "id", __phlex_value_1__)
+									__phlex_escaped_2__ = nil
 								end
 							else
-								__phlex_escaped_2__ = nil
 								__phlex_text_3__ = ""
+								__phlex_escaped_2__ = nil
 							end
 							__phlex_done_4__ = true
 							""
@@ -353,8 +353,8 @@ class CompilerTest < Quickdraw::Test
 					__phlex_value_1__ = @url
 					__phlex_value_2__ = dom_id
 					(if __phlex_state__.should_render?
+						__phlex_done_6__ = false
 						__phlex_state__.buffer.<<("<a").<<(begin
-							__phlex_done_6__ = false
 							__phlex_attribute_3__ = ::Phlex::SGML::Attributes.reference_attribute(:href, "href", __phlex_value_1__)
 							if ::String.===(__phlex_value_2__)
 								__phlex_escaped_4__ = (if ((__phlex_value_2__.include?('"') || __phlex_value_2__.include?("<")) || __phlex_value_2__.include?(">"))
@@ -363,20 +363,20 @@ class CompilerTest < Quickdraw::Test
 									__phlex_value_2__
 								end)
 							elsif true.===(__phlex_value_2__)
-								__phlex_escaped_4__ = nil
 								__phlex_text_5__ = " id"
+								__phlex_escaped_4__ = nil
 							elsif __phlex_value_2__
 								if ::Symbol.===(__phlex_value_2__)
 									__phlex_escaped_4__ = ::Phlex::Compiler.symbol_value(__phlex_value_2__)
 								elsif (::Integer.===(__phlex_value_2__) || ::Float.===(__phlex_value_2__))
 									__phlex_escaped_4__ = __phlex_value_2__.to_s
 								else
-									__phlex_escaped_4__ = nil
 									__phlex_text_5__ = ::Phlex::SGML::Attributes.attribute(:id, "id", __phlex_value_2__)
+									__phlex_escaped_4__ = nil
 								end
 							else
-								__phlex_escaped_4__ = nil
 								__phlex_text_5__ = ""
+								__phlex_escaped_4__ = nil
 							end
 							__phlex_done_6__ = true
 							__phlex_attribute_3__
@@ -414,8 +414,8 @@ class CompilerTest < Quickdraw::Test
 					end
 					__phlex_value_2__ = @id
 					(if __phlex_state__.should_render?
+						__phlex_done_5__ = false
 						__phlex_state__.buffer.<<("<div").<<(begin
-							__phlex_done_5__ = false
 							if ::String.===(__phlex_value_2__)
 								__phlex_escaped_3__ = (if ((__phlex_value_2__.include?('"') || __phlex_value_2__.include?("<")) || __phlex_value_2__.include?(">"))
 									::Phlex::Compiler.escape_value(__phlex_value_2__)
@@ -423,20 +423,20 @@ class CompilerTest < Quickdraw::Test
 									__phlex_value_2__
 								end)
 							elsif true.===(__phlex_value_2__)
-								__phlex_escaped_3__ = nil
 								__phlex_text_4__ = " id"
+								__phlex_escaped_3__ = nil
 							elsif __phlex_value_2__
 								if ::Symbol.===(__phlex_value_2__)
 									__phlex_escaped_3__ = ::Phlex::Compiler.symbol_value(__phlex_value_2__)
 								elsif (::Integer.===(__phlex_value_2__) || ::Float.===(__phlex_value_2__))
 									__phlex_escaped_3__ = __phlex_value_2__.to_s
 								else
-									__phlex_escaped_3__ = nil
 									__phlex_text_4__ = ::Phlex::SGML::Attributes.attribute(:id, "id", __phlex_value_2__)
+									__phlex_escaped_3__ = nil
 								end
 							else
-								__phlex_escaped_3__ = nil
 								__phlex_text_4__ = ""
+								__phlex_escaped_3__ = nil
 							end
 							__phlex_done_5__ = true
 							__phlex_value_1__
@@ -469,8 +469,8 @@ class CompilerTest < Quickdraw::Test
 					__phlex_state__ = @_state
 					__phlex_value_1__ = @id
 					(if __phlex_state__.should_render?
+						__phlex_done_4__ = false
 						__phlex_state__.buffer.<<("<div").<<(begin
-							__phlex_done_4__ = false
 							if ::String.===(__phlex_value_1__)
 								__phlex_escaped_2__ = (if ((__phlex_value_1__.include?('"') || __phlex_value_1__.include?("<")) || __phlex_value_1__.include?(">"))
 									::Phlex::Compiler.escape_value(__phlex_value_1__)
@@ -478,20 +478,20 @@ class CompilerTest < Quickdraw::Test
 									__phlex_value_1__
 								end)
 							elsif true.===(__phlex_value_1__)
-								__phlex_escaped_2__ = nil
 								__phlex_text_3__ = " data-card-id"
+								__phlex_escaped_2__ = nil
 							elsif __phlex_value_1__
 								if ::Symbol.===(__phlex_value_1__)
 									__phlex_escaped_2__ = ::Phlex::Compiler.symbol_value(__phlex_value_1__)
 								elsif (::Integer.===(__phlex_value_1__) || ::Float.===(__phlex_value_1__))
 									__phlex_escaped_2__ = __phlex_value_1__.to_s
 								else
-									__phlex_escaped_2__ = nil
 									__phlex_text_3__ = ::Phlex::Compiler.nested_attributes(:id, __phlex_value_1__, "data-card-")
+									__phlex_escaped_2__ = nil
 								end
 							else
-								__phlex_escaped_2__ = nil
 								__phlex_text_3__ = ""
+								__phlex_escaped_2__ = nil
 							end
 							__phlex_done_4__ = true
 							""
