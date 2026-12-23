@@ -825,6 +825,31 @@ class AttributesTest < Quickdraw::Test
 		assert_equal output, %(<img srcset="a.png 1x, b.png 2x">)
 	end
 
+	test ":sizes on img with an Array" do
+		output = phlex { img(sizes: []) }
+		assert_equal output, %(<img>)
+
+		output = phlex { img(sizes: ["(max-width: 40rem) 100vw", nil, ["50vw"]]) }
+		assert_equal output, %(<img sizes="(max-width: 40rem) 100vw, 50vw">)
+
+		output = phlex { img(sizes: ["(max-width: 40rem) min(100vw, 20rem)", "50vw"]) }
+		assert_equal output, %(<img sizes="(max-width: 40rem) min(100vw, 20rem), 50vw">)
+
+		output = phlex { img(sizes: "auto, 50vw") }
+		assert_equal output, %(<img sizes="auto, 50vw">)
+	end
+
+	test ":srcset and :sizes on source with an Array" do
+		output = phlex { source(srcset: [], sizes: []) }
+		assert_equal output, %(<source>)
+
+		output = phlex { source(srcset: ["/width=400/image.jpg 400w", "/width=800,dpr=2/image.jpg 800w"], sizes: ["(max-width: 40rem) min(100vw, 20rem)", "50vw"]) }
+		assert_equal output, %(<source srcset="/width=400/image.jpg 400w, /width=800%2Cdpr=2/image.jpg 800w" sizes="(max-width: 40rem) min(100vw, 20rem), 50vw">)
+
+		output = phlex { tag(:source, srcset: ["a.jpg 1x", "b.jpg 2x"]) }
+		assert_equal output, %(<source srcset="a.jpg 1x, b.jpg 2x">)
+	end
+
 	test ":media on link with an Array" do
 		output = phlex { link(media: []) }
 		assert_equal output, %(<link>)
@@ -884,6 +909,9 @@ class AttributesTest < Quickdraw::Test
 
 		output = phlex { input(accept: Set["image/jpeg", "image/png"], type: "file") }
 		assert_equal output, %(<input accept="image/jpeg, image/png" type="file">)
+
+		output = phlex { source(srcset: Set["a.jpg 1x", "b.jpg 2x"], sizes: Set["(max-width: 40rem) 100vw", "50vw"]) }
+		assert_equal output, %(<source srcset="a.jpg 1x, b.jpg 2x" sizes="(max-width: 40rem) 100vw, 50vw">)
 
 		output = phlex { tag(:img, srcset: Set["a.jpg 1x", "b.jpg 2x"]) }
 		assert_equal output, %(<img srcset="a.jpg 1x, b.jpg 2x">)
