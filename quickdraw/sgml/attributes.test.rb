@@ -872,6 +872,23 @@ class AttributesTest < Quickdraw::Test
 		assert_equal output, %(<input accept="image/jpeg, image/png" type="file">)
 	end
 
+	test "comma separated attributes with a Set" do
+		output = phlex { img(srcset: Set["/width=400/image.jpg 1x", "/width=400,dpr=2/image.jpg 2x"]) }
+		assert_equal output, %(<img srcset="/width=400/image.jpg 1x, /width=400%2Cdpr=2/image.jpg 2x">)
+
+		output = phlex { link(media: Set["screen", "print"], sizes: Set["16x16", "32x32"]) }
+		assert_equal output, %(<link media="screen, print" sizes="16x16, 32x32">)
+
+		output = phlex { link(imagesrcset: Set["image.jpg 1x", "image@2x.jpg 2x"], rel: "preload", as: "image") }
+		assert_equal output, %(<link imagesrcset="image.jpg 1x, image@2x.jpg 2x" rel="preload" as="image">)
+
+		output = phlex { input(accept: Set["image/jpeg", "image/png"], type: "file") }
+		assert_equal output, %(<input accept="image/jpeg, image/png" type="file">)
+
+		output = phlex { tag(:img, srcset: Set["a.jpg 1x", "b.jpg 2x"]) }
+		assert_equal output, %(<img srcset="a.jpg 1x, b.jpg 2x">)
+	end
+
 	test "a reference attribute is checked every time, even once its name is cached" do
 		assert_equal phlex { a(href: "/a") }, %(<a href="/a"></a>)
 		assert_equal phlex { a(href: "javascript:alert(1)") }, %(<a></a>)
