@@ -5,6 +5,7 @@ module Phlex::SGML::Elements
 	# Shared by the runtime element methods and the compiler.
 	ATTRIBUTE_NORMALIZERS = {
 		img: :normalize_img_attributes,
+		source: :normalize_img_attributes,
 		link: :normalize_link_attributes,
 		input: :normalize_input_attributes,
 	}.freeze
@@ -12,7 +13,8 @@ module Phlex::SGML::Elements
 	# The attributes each normalizer rewrites, so the compiler can serialise the
 	# others on their own.
 	NORMALIZED_ATTRIBUTES = {
-		img: Set[:srcset],
+		img: Set[:srcset, :sizes],
+		source: Set[:srcset, :sizes],
 		link: Set[:media, :sizes, :imagesrcset],
 		input: Set[:accept],
 	}.freeze
@@ -20,6 +22,11 @@ module Phlex::SGML::Elements
 	def self.normalize_img_attributes(attributes)
 		if Array === (srcset_attribute = attributes[:srcset]) || Set === srcset_attribute
 			attributes[:srcset] = Phlex::SGML::Attributes.generate_nested_tokens(srcset_attribute.to_a, ", ", ",", "%2C")
+		end
+
+		# Commas inside a size are CSS, as in `min(100vw, 40rem)`, so they aren't escaped.
+		if Array === (sizes_attribute = attributes[:sizes]) || Set === sizes_attribute
+			attributes[:sizes] = Phlex::SGML::Attributes.generate_nested_tokens(sizes_attribute.to_a, ", ")
 		end
 
 		attributes

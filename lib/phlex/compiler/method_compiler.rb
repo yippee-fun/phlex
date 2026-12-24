@@ -911,10 +911,11 @@ module Phlex::Compiler
 					throw :together, "a key is splatted or isn't a literal" unless assoc in Refract::AssocNode[key: Refract::StringNode | Refract::SymbolNode => key]
 
 					key_value = static_value(key)
-					throw :together, "#{key_value} is rewritten by the element's attribute normaliser" if normalized_keys&.include?(key_value)
+					value = attribute_value(assoc)
+					throw :together, "#{key_value} is rewritten by the element's attribute normaliser" if normalized_keys&.include?(key_value) && !string_literal?(value)
 					throw :together, "#{key_value} is repeated" unless keys.add?(key_value)
 
-					attribute_piece(key, key_value, attribute_value(assoc), hoisted, hoist: several_dynamic || (last_impure && index <= last_impure))
+					attribute_piece(key, key_value, value, hoisted, hoist: several_dynamic || (last_impure && index <= last_impure))
 				rescue Phlex::ArgumentError => e
 					throw :together, "#{key_value} raised #{e.class}: #{e.message}"
 				end
@@ -927,6 +928,11 @@ module Phlex::Compiler
 			in Array
 				Attributes.new(hoisted:, parts: attribute_parts(pieces.flatten(1), closing))
 			end
+		end
+
+		# Normalizers only rewrite lists, so they leave these alone.
+		private def string_literal?(node)
+			Refract::StringNode === node || Refract::InterpolatedStringNode === node
 		end
 
 		# Shorthand `title:` wraps its value in an ImplicitNode, which the
