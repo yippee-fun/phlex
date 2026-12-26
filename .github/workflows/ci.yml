@@ -16,6 +16,7 @@ jobs:
           - "3.3"
           - "3.4"
           - "4.0"
+          - "4.1"
           - "head"
           - "truffleruby"
           - "truffleruby-head"
@@ -50,6 +51,7 @@ jobs:
         ruby-version:
           - "3.3"
           - "4.0"
+          - "4.1"
 
     runs-on: "ubuntu-latest"
     steps:
@@ -81,6 +83,7 @@ jobs:
         # The C extension supports the latest stable Ruby.
         ruby-version:
           - "4.0"
+          - "4.1"
           - "head"
 
     runs-on: ${{ matrix.os }}
@@ -145,6 +148,7 @@ jobs:
       matrix:
         include:
           - { ruby-version: "4.0", native: true }
+          - { ruby-version: "4.1", native: true }
           - { ruby-version: "4.0", native: false, hide-build-tools: true }
           - { ruby-version: "3.3", native: false }
           - { ruby-version: "jruby", native: false }
