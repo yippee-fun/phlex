@@ -2117,6 +2117,54 @@ class CompilerLifecycleTest < Quickdraw::Test
 		end
 	end
 
+	# A JIT leaves stale references on the stack, so this needs one to fail.
+	test "forgotten components don't pile up under YJIT while their parent stays loaded" do
+		skip "Needs YJIT" unless defined?(RubyVM::YJIT)
+
+		Dir.mktmpdir do |dir|
+			File.write(File.join(dir, "piled_parent.rb"), <<~RUBY)
+				# frozen_string_literal: true
+				class LifecyclePiledParent < Phlex::HTML
+					def view_template = div { "parent" }
+				end
+			RUBY
+
+			File.write(File.join(dir, "piled_child.rb"), <<~RUBY)
+				# frozen_string_literal: true
+				class LifecyclePiledChild < LifecyclePiledParent
+					def view_template = span { "child" }
+				end
+			RUBY
+
+			script = File.join(dir, "reload.rb")
+			File.write(script, <<~RUBY)
+				# frozen_string_literal: true
+				require "phlex"
+				require "weakref"
+
+				load File.join(__dir__, "piled_parent.rb")
+				LifecyclePiledParent.new.call
+				references = []
+
+				reload = -> do
+					load File.join(__dir__, "piled_child.rb")
+					child = LifecyclePiledChild
+					40.times { child.new.call }
+					Object.__send__(:remove_const, :LifecyclePiledChild)
+					Phlex::Compiler.forget(child)
+					references << WeakRef.new(child)
+				end
+
+				reload.call while references.size < 200
+				2.times { GC.start(full_mark: true, immediate_sweep: true) }
+				puts references.count(&:weakref_alive?)
+			RUBY
+
+			output = IO.popen([RbConfig.ruby, "--yjit", "-I", File.expand_path("../../lib", __dir__), script], err: [:child, :out], &:read)
+			assert Integer(output.lines.last) < 100
+		end
+	end
+
 	# Pauses a thread that sets :lifecycle_install_gate just before compiled methods are installed.
 	module InstallPause
 		def without_redefinition_warnings(&)

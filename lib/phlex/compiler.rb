@@ -313,11 +313,15 @@ module Phlex::Compiler
 			Phlex.__remove_compiled_source_maps__(compiled_paths) if compiled_paths.any?
 
 			# Only what a remaining generation could still be waiting on is remembered.
+			# The unloaded classes that are kept are never listed, here or by
+			# descendants, as a JIT can leave the list on the stack and so keep them alive.
 			waiting = {}.compare_by_identity
-			GENERATION_COMPONENTS.each_value do |owners|
-				owners.keys.each { |owner| [owner, *descendants_of(owner)].each { |klass| waiting[klass] = true } }
+			GENERATION_COMPONENTS.each_value { |owners| owners.keys.each { |owner| waiting[owner] = true } }
+			done = []
+			FORGOTTEN.each_key do |component|
+				done << component if ANCESTORS.bind_call(component).none? { |ancestor| waiting.key?(ancestor) }
 			end
-			FORGOTTEN.keys.each { |component| FORGOTTEN.delete(component) unless waiting.key?(component) }
+			done.each { |component| FORGOTTEN.delete(component) }
 		end
 	end
 
